@@ -3,7 +3,9 @@ import type { ServerAutocomplete } from "@/types/ServerAutocomplete.ts";
 import type { ServerFqdn } from "@/types/ServerFqdn";
 import type { ServerList } from "@/types/ServerList";
 import type { ServerListExtended } from "@/types/ServerListExtended";
-import { ref, type Ref } from "vue";
+import type { Ref } from "vue";
+
+import { ref } from "vue";
 
 import { apiFetch } from "@/api/fetch-utils";
 import { getApiBase, SERVER_BASE } from "@/constants";
@@ -136,17 +138,17 @@ export default {
 
   addServerToFavorites(serverId: number): Promise<void> {
     return apiFetch(
-        `${getApiBase()}${SERVER_BASE}/${serverId}/favorite`,
-        { method: "PUT" },
-        ref(false)
+      `${getApiBase()}${SERVER_BASE}/${serverId}/favorite`,
+      { method: "PUT" },
+      ref(false) // Eigenes Ref verhindert Lade-Ringe auf allen Zeilen
     );
   },
 
   removeServerFromFavorites(serverId: number): Promise<void> {
     return apiFetch(
-        `${getApiBase()}${SERVER_BASE}/${serverId}/favorite`,
-        { method: "DELETE" },
-        ref(false)
+      `${getApiBase()}${SERVER_BASE}/${serverId}/favorite`,
+      { method: "DELETE" },
+      ref(false) // Eigenes Ref verhindert Lade-Ringe auf allen Zeilen
     );
   },
 };

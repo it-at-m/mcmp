@@ -303,6 +303,31 @@ class JobControllerValidRequestsTest {
                 + "\"network_group_id\":3003,\"application_service_id\":2002,\"osVersion\":\"Windows Server 2022\"}");
     }
 
+    @Test
+    void windowsServer2022_rejectsMssql() throws Exception {
+        mockMvc.perform(post("/job/create/WINDOWS_SERVER_2022")
+                        .param("serverId", String.valueOf(SERVER_ID))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"fqdn\":" + VALID_FQDN + ",\"categoryType\":\"DB\","
+                                + "\"serverType\":{\"label\":\"MSSQL\",\"kenner\":\"ds\"},"
+                                + "\"ram\":2,\"cpu\":1,\"disks\":[{\"drive_number\":0,\"size\":100}],"
+                                + "\"network_group_id\":3003,\"application_service_id\":2002,"
+                                + "\"osVersion\":\"Windows Server 2022\",\"db_params\":{\"mssql\":{}}}"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void windowsServer2025_acceptsMssql() throws Exception {
+        allowRhelAppserviceAndNetwork();
+        perform("WINDOWS_SERVER_2025", "{\"fqdn\":" + VALID_FQDN + ",\"categoryType\":\"DB\","
+                + "\"serverType\":{\"label\":\"MSSQL\",\"kenner\":\"ds\"},"
+                + "\"ram\":2,\"cpu\":1,\"disks\":[{\"drive_number\":0,\"size\":100}],"
+                + "\"network_group_id\":3003,\"application_service_id\":2002,"
+                + "\"osVersion\":\"Windows Server 2025\","
+                + "\"non_postgres_reason\":\"MSSQL required for this application due to its specific compatibility requirements.\","
+                + "\"db_params\":{\"mssql\":{\"mssql_serversort\":\"SQL_Latin1_General_CP1_CI_AS\"}}}");
+    }
+
     // -----------------------------------------------------------------------------------------------------------------
     // Database and Ansible jobs
     // -----------------------------------------------------------------------------------------------------------------

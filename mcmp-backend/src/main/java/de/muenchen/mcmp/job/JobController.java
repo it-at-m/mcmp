@@ -1185,6 +1185,7 @@ public class JobController {
         } else if (dbParamsObj != null) {
             dbParams = requireStringMapOfMap(dbParamsObj, "DB Parameters");
         }
+        validateMssqlOsVersion(osVersion, serverTypeMap, dbParams);
 
         long applicationServiceId = Integer.parseInt(applicationServiceIdObj.toString());
         checkServerInstallCanUserEditAppservice(applicationServiceId);
@@ -1270,6 +1271,7 @@ public class JobController {
         } else if (dbParamsObj != null) {
             dbParams = requireStringMapOfMap(dbParamsObj, "DB Parameters");
         }
+        validateMssqlOsVersion(osVersion, serverTypeMap, dbParams);
 
         long applicationServiceId = Integer.parseInt(applicationServiceIdObj.toString());
         checkServerInstallCanUserEditAppservice(applicationServiceId);
@@ -2509,6 +2511,16 @@ public class JobController {
         } else if (reason.length() < 50) {
             log.warn("User {} provided a reason that is too short for a non-Postgres job.", AuthUtils.getUsername());
             throw new IllegalArgumentException("The reason must be at least 50 characters long.");
+        }
+    }
+
+    private void validateMssqlOsVersion(
+            String osVersion, Map<?, ?> serverTypeMap, Map<String, Map<?, ?>> dbParams) {
+        boolean isMssql = (serverTypeMap != null && "MSSQL".equals(serverTypeMap.get("label")))
+                || (dbParams != null && dbParams.containsKey("mssql"));
+        if (isMssql && !"Windows Server 2025".equals(osVersion)) {
+            log.warn("User {} tried to order MSSQL on unsupported OS version {}.", AuthUtils.getUsername(), osVersion);
+            throw new IllegalArgumentException("MSSQL is only available for Windows Server 2025.");
         }
     }
 

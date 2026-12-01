@@ -125,13 +125,20 @@
             :key="action"
           >
             <div v-if="!enabled">
-              Die Aktion {{ action }} ist derzeit deaktiviert und kann nicht
-              ausgeführt werden.
+              Die Aktion <strong>{{ action }}</strong> ist derzeit deaktiviert
+              und kann nicht ausgeführt werden.
+              <template v-if="deactivationReasons[action]">
+                <br class="mb-1" />
+                Grund: <strong>{{ deactivationReasons[action] }}</strong>
+              </template>
+              <div v-if="!deactivationReasons[action]">
+                Grund: Dies kann verschiedene Gründe haben, wie z.B. Wartung,
+                oder eine fehlerhafte Konfiguration.
+              </div>
+              <br class="mb-5" />
             </div>
           </div>
           <div>
-            Dies kann verschiedene Gründe haben, wie z.B. Wartung, oder eine
-            fehlerhafte Konfiguration.
             <br class="mb-3" />
             Falls Sie eine Aktion in diesem Dialog ausführen möchten welche
             nicht oben genannt ist, drücken sie auf "Weiter" um fortzufahren.
@@ -213,11 +220,13 @@ const closeAncestorMenus = inject<(() => void) | null>(
 );
 const loading = ref(false);
 const actionsEnabled = ref<Record<string, boolean>>({});
+const deactivationReasons = ref<Record<string, string | null>>({});
 const actionsChecked = ref(false);
 const acknowledgedActionDisabled = ref(false);
 
 async function onOpenedCheckActions() {
   actionsChecked.value = false;
+  deactivationReasons.value = {};
   if (props.checkForEnabledActions) {
     actionsEnabled.value = props.checkForEnabledActions.reduce<
       Record<string, boolean>
@@ -227,7 +236,8 @@ async function onOpenedCheckActions() {
     }, {});
     const promises = props.checkForEnabledActions.map((action) =>
       actionService.getActionEnabled(loading, action).then((response) => {
-        actionsEnabled.value[action] = response;
+        actionsEnabled.value[action] = response.enabled;
+        deactivationReasons.value[action] = response.actionDeactivationReason;
       })
     );
     await Promise.all(promises);
@@ -236,6 +246,12 @@ async function onOpenedCheckActions() {
     actionsChecked.value = true;
   }
 }
+
+const hasDeactivationReason = computed(() =>
+  Object.entries(actionsEnabled.value).some(
+    ([action, enabled]) => !enabled && deactivationReasons.value[action]
+  )
+);
 
 const showMainCard = computed(() => {
   return (

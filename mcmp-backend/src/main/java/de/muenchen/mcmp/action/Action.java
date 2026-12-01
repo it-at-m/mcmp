@@ -64,6 +64,9 @@ public class Action extends AbstractEntity {
     @Column(name = "enabled", nullable = false)
     private Boolean enabled = false;
 
+    @Column(name = "action_deactivation_reason", columnDefinition = "text")
+    private String actionDeactivationReason;
+
     @ColumnDefault("false")
     @Column(name = "quickdiscovery", nullable = false)
     private Boolean quickdiscovery = false;

@@ -219,8 +219,14 @@ public class ActionService {
         return response.getBody();
     }
 
-    public boolean isActionEnabled(final String actionIdentifier) {
+    public ActionStatusDTO getActionStatus(final String actionIdentifier) {
         final Action action = actionRepository.findByIdentifier(actionIdentifier);
-        return action != null && action.getEnabled();
+        if (action == null) {
+            return new ActionStatusDTO(false, null);
+        }
+        if (action.getEnabled()) {
+            return new ActionStatusDTO(true, null);
+        }
+        return new ActionStatusDTO(false, action.getActionDeactivationReason());
     }
 }

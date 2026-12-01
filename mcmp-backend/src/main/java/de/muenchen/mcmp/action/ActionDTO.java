@@ -20,6 +20,7 @@ public record ActionDTO(
     String successTitle,
     String successDescription,
     Boolean enabled,
+    String actionDeactivationReason,
     Boolean changeRequired,
     String changeType,
     String changeAction,

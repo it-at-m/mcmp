@@ -18,6 +18,7 @@ export default class Action {
     public successTitle: string,
     public successDescription: string,
     public enabled: boolean,
+    public actionDeactivationReason: string | null,
     public changeRequired: boolean,
     public changeType: "normal" | "standard",
     public changeAction: string | null,

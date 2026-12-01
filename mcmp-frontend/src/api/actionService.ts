@@ -9,6 +9,11 @@ import {
 } from "@/api/fetch-utils";
 import { ACTION_BASE, getApiBase } from "@/constants";
 
+export interface ActionStatus {
+  enabled: boolean;
+  actionDeactivationReason: string | null;
+}
+
 export default {
   getActions(loading: Ref<boolean>): Promise<Action[]> {
     loading.value = true;
@@ -110,7 +115,7 @@ export default {
   getActionEnabled(
     loading: Ref<boolean>,
     actionIdentifier: string
-  ): Promise<boolean> {
+  ): Promise<ActionStatus> {
     loading.value = true;
     return fetch(
       `${getApiBase()}${ACTION_BASE}/enabled?actionIdentifier=${actionIdentifier}`,

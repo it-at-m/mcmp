@@ -85,6 +85,24 @@
             />
           </v-col>
         </v-row>
+        <v-row v-if="!actionTmp.enabled">
+          <v-col cols="12">
+            <v-textarea
+              v-model="actionTmp.actionDeactivationReason"
+              variant="outlined"
+              base-color="warning"
+              color="warning"
+              label="Deaktivierungsgrund"
+              hint="Wird Benutzern angezeigt, die diese Aktion ausführen möchten. Bitte immer ausfüllen damit die Kunden informiert sind. Leer lassen für den Standardtext."
+              persistent-hint
+              :rules="[
+                rules.maxLengthRule(4096, 'Maximal 4096 Zeichen sind erlaubt.'),
+              ]"
+              rows="1"
+              auto-grow
+            />
+          </v-col>
+        </v-row>
         <v-row>
           <v-col cols="12">
             <v-textarea
@@ -913,6 +931,7 @@ function getEmptyAction(): Action {
     description: "",
     comment: "",
     enabled: false,
+    actionDeactivationReason: null,
     changeRequired: false,
     changeType: "normal",
     changeAction: "other",

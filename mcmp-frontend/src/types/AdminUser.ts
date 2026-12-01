@@ -3,4 +3,5 @@ export interface AdminUser {
   username: string;
   department: string;
   admin: boolean;
+  adminNotes: string | null;
 }

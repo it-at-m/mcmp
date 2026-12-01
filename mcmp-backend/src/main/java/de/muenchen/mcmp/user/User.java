@@ -39,6 +39,9 @@ public class User extends AbstractEntity {
     @Column(name = "admin", nullable = false)
     private Boolean admin = false;
 
+    @Column(name = "admin_notes", columnDefinition = "TEXT")
+    private String adminNotes;
+
     @Size(max = 50)
     @Column(name = "name", nullable = true, length = 50)
     private String name;

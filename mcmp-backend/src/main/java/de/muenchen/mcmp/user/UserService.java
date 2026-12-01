@@ -1,5 +1,6 @@
 package de.muenchen.mcmp.user;
 
+import de.muenchen.mcmp.exception.BusinessValidationException;
 import jakarta.persistence.criteria.Predicate;
 import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -38,11 +39,17 @@ public class UserService {
     }
 
     public void updateAdminPermission(final UserDTO userDTO) {
+        if (userDTO.admin() && (userDTO.adminNotes() == null || userDTO.adminNotes().trim().length() < 20)) {
+            throw new BusinessValidationException("Die Begründung muss mindestens 20 Zeichen enthalten.");
+        }
         User toUpdateUser = repository.findById(userDTO.id()).orElseThrow(
                 () -> new IllegalArgumentException("User mit ID " + userDTO.id() + " existiert nicht."));
         User updatedAwxConfig = userMapper.toEntity(userDTO);
         toUpdateUser.setVersion(toUpdateUser.getVersion());
         toUpdateUser.setAdmin(updatedAwxConfig.getAdmin());
+        if (userDTO.admin()) {
+            toUpdateUser.setAdminNotes(userDTO.adminNotes().trim());
+        }
         repository.save(toUpdateUser);
     }
 

@@ -1,15 +1,11 @@
-package de.muenchen.mcmp.job.node;
+package de.muenchen.mcmp.job.awx;
 
 import de.muenchen.mcmp.common.AbstractEntity;
-import de.muenchen.mcmp.job.Job;
 import jakarta.persistence.*;
 import jakarta.validation.constraints.NotNull;
 import lombok.*;
-import net.minidev.json.annotate.JsonIgnore;
 import org.hibernate.annotations.ColumnDefault;
 import org.hibernate.annotations.JdbcTypeCode;
-import org.hibernate.annotations.OnDelete;
-import org.hibernate.annotations.OnDeleteAction;
 import org.hibernate.type.SqlTypes;
 
 import java.time.Duration;
@@ -21,12 +17,12 @@ import java.time.OffsetDateTime;
 @AllArgsConstructor
 @NoArgsConstructor
 @ToString(callSuper = true)
-@Table(name = "job_nodes")
-public class JobNode extends AbstractEntity {
+@Table(name = "awx_nodes")
+public class AwxNode extends AbstractEntity {
 
     @NotNull
-    @Column(name = "job_id", nullable = false)
-    private Long jobId;
+    @Column(name = "awx_job_id", nullable = false)
+    private Long awxJobId;
 
     @NotNull
     @Column(name = "node_id", nullable = false)

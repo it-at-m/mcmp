@@ -88,13 +88,6 @@ public class ActionService {
         updatedAction.setCreatedAt(actionToUpdate.getCreatedAt());
         updatedAction.setIdentifier(actionToUpdate.getIdentifier());
         updatedAction.setVersion(actionToUpdate.getVersion());
-        if (actionDTO.taggingAction() != null && TaggingAction.SERVER.equals(actionDTO.taggingAction())) {
-            updatedAction.setQuickdiscovery(true);
-            updatedAction.setServerInstallation(true);
-        } else {
-            updatedAction.setQuickdiscovery(false);
-            updatedAction.setServerInstallation(false);
-        }
         actionRepository.save(updatedAction);
     }
 
@@ -228,5 +221,10 @@ public class ActionService {
             return new ActionStatusDTO(true, null);
         }
         return new ActionStatusDTO(false, action.getActionDeactivationReason());
+    }
+
+    public boolean isActionEnabled(final String actionIdentifier) {
+        final Action action = actionRepository.findByIdentifier(actionIdentifier);
+        return action != null && action.getEnabled();
     }
 }

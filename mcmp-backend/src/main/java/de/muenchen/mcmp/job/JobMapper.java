@@ -15,7 +15,6 @@ public interface JobMapper {
     @Mapping(target = "updatedAt", ignore = true)
     @Mapping(target = "server", ignore = true)
     @Mapping(target = "appService", ignore = true)
-    @Mapping(target = "awxDuration", ignore = true)
     @Mapping(target = "jobDuration", ignore = true)
     Job toEntity(final JobDTO jobDTO);
 }

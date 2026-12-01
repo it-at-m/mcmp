@@ -4,8 +4,8 @@ import de.muenchen.mcmp.appservice.Appservice;
 import de.muenchen.mcmp.appservice.AppserviceService;
 import de.muenchen.mcmp.clients.awx.AwxOrgTeamService;
 import de.muenchen.mcmp.exception.BusinessValidationException;
+import de.muenchen.mcmp.job.awx.JobAwxDetailsDTO;
 import de.muenchen.mcmp.job.incident.JobIncidentSummary;
-import de.muenchen.mcmp.job.node.JobNodeHierarchy;
 import de.muenchen.mcmp.kubernetes.KubernetesNamespaceService;
 import de.muenchen.mcmp.loadbalancer.LoadbalancerService;
 import de.muenchen.mcmp.loadbalancer.UnifiedLoadbalancer;
@@ -137,9 +137,9 @@ public class JobController {
     public static final String PAKETSHOP_REPO_DETACH = "PAKETSHOP_REPO_DETACH";
 
     @HasUserOrSpecialRole
-    @GetMapping("/{jobId}/hierarchy")
-    public List<JobNodeHierarchy> getJobHierarchy(@PathVariable("jobId") final Long jobId) {
-        return jobService.getJobHierarchy(jobId);
+    @GetMapping("/{jobId}/awx-jobs")
+    public JobAwxDetailsDTO getAwxJobs(@PathVariable("jobId") final Long jobId) {
+        return jobService.getAwxJobs(jobId);
     }
 
     @HasUserOrSpecialRole
@@ -1581,7 +1581,7 @@ public class JobController {
         if (monitors.isEmpty()) {
             throw new IllegalArgumentException("At least one monitor is required.");
         }
-        java.util.regex.Pattern monitorPathPattern = java.util.regex.Pattern.compile("^/(?!/)[^?#\\s]*(?:\\?[^#\\s]*)?(?:#\\S*)?$");
+        Pattern monitorPathPattern = Pattern.compile("^/(?!/)[^?#\\s]*(?:\\?[^#\\s]*)?(?:#\\S*)?$");
         for (Object monitorObj : monitors) {
             if (monitorObj instanceof Map<?, ?> monitor) {
                 String monitorType = monitor.get("type") != null ? monitor.get("type").toString() : "";

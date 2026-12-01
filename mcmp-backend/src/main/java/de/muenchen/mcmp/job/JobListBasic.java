@@ -56,8 +56,6 @@ public interface JobListBasic {
 
     String getIp();
 
-    Boolean getQuickdiscovery();
-
     String getQuickdiscoveryCiName();
 
     String getQuickdiscoveryCiSysid();
@@ -69,8 +67,6 @@ public interface JobListBasic {
     String getQuickdiscoveryStatus();
 
     Long getServerId();
-
-    Boolean getServerInstallation();
 
     String getServerName();
 
@@ -105,6 +101,12 @@ public interface JobListBasic {
     Long getAwxJobDuration();
 
     String getAwxTemplateLink();
+
+    Integer getAwxMcmpLabelId();
+
+    String getAwxMcmpLabelName();
+
+    String getAwxMcmpLabelLink();
 
     TaggingAction getTaggingAction();
 }

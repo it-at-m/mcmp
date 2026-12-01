@@ -5,6 +5,7 @@ import de.muenchen.mcmp.appservice.Appservice;
 import de.muenchen.mcmp.awxConfig.AwxConfig;
 import de.muenchen.mcmp.common.AbstractEntity;
 import de.muenchen.mcmp.converter.*;
+import de.muenchen.mcmp.job.awx.AwxJob;
 import de.muenchen.mcmp.kubernetes.KubernetesCluster;
 import de.muenchen.mcmp.kubernetes.KubernetesNamespace;
 import de.muenchen.mcmp.loadbalancer.LbVirtualServer;
@@ -26,6 +27,8 @@ import org.hibernate.type.SqlTypes;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.List;
 
 @Getter
 @Setter
@@ -128,14 +131,6 @@ public class Job extends AbstractEntity {
     @Column(name = "action_error_description", columnDefinition = "text")
     private String actionErrorDescription;
 
-    @ColumnDefault("false")
-    @Column(name = "quickdiscovery", nullable = false)
-    private Boolean quickdiscovery = false;
-
-    @ColumnDefault("false")
-    @Column(name = "server_installation", nullable = false)
-    private Boolean serverInstallation = false;
-
     @ColumnDefault("true")
     @Column(name = "change_required", nullable = false)
     private Boolean changeRequired = true;
@@ -232,9 +227,6 @@ public class Job extends AbstractEntity {
     @Column(name = "awx_variables", columnDefinition = "text")
     private String awxVariables;
 
-    @Column(name = "awx_artifacts", columnDefinition = "text")
-    private String awxArtifacts;
-
     @Convert(converter = AwxStatusConverter.class)
     @Column(name = "awx_status", nullable = false)
     @ColumnTransformer(write = "?::awx_status")
@@ -267,15 +259,6 @@ public class Job extends AbstractEntity {
 
     @Column(name = "change_link", columnDefinition = "text")
     private String changeLink;
-
-    @Column(name = "awx_job_id")
-    private Long awxJobId;
-
-    @Column(name = "awx_job_link", columnDefinition = "text")
-    private String awxJobLink;
-
-    @Column(name = "awx_error", columnDefinition = "text")
-    private String awxError;
 
     @Column(name = "hostname", columnDefinition = "text")
     private String hostname;
@@ -310,12 +293,6 @@ public class Job extends AbstractEntity {
     @Column(name = "quickdiscovery_error_counter", nullable = false)
     private Integer quickdiscoveryErrorCounter = 0;
 
-    @Column(name = "awx_start_date")
-    private OffsetDateTime awxStartDate;
-
-    @Column(name = "awx_end_date")
-    private OffsetDateTime awxEndDate;
-
     @Column(name = "job_end_date")
     private OffsetDateTime jobEndDate;
 
@@ -337,10 +314,6 @@ public class Job extends AbstractEntity {
     @ColumnTransformer(write = "?::email_status")
     private EmailStatus nonPostgresEmailStatus = EmailStatus.NEW;
 
-    @Column(name = "awx_duration", insertable = false, updatable = false)
-    @JdbcTypeCode(SqlTypes.INTERVAL_SECOND)
-    private Duration awxDuration;
-
     @Column(name = "job_duration", insertable = false, updatable = false)
     @JdbcTypeCode(SqlTypes.INTERVAL_SECOND)
     private Duration jobDuration;
@@ -355,39 +328,6 @@ public class Job extends AbstractEntity {
     @Column(name = "is_low_priority", nullable = false)
     private Boolean isLowPriority = false;
 
-    @Column(name = "awx_job_name", length = Integer.MAX_VALUE)
-    private String awxJobName;
-
-    @Column(name = "awx_job_failed")
-    private Boolean awxJobFailed;
-
-    @Column(name = "awx_job_return_completed")
-    private Boolean awxJobReturnCompleted;
-
-    @Column(name = "awx_job_return_message", length = Integer.MAX_VALUE)
-    private String awxJobReturnMessage;
-
-    @Column(name = "awx_job_return_data", length = Integer.MAX_VALUE)
-    private String awxJobReturnData;
-
-    @Column(name = "awx_job_org", length = Integer.MAX_VALUE)
-    private String awxJobOrg;
-
-    @Column(name = "awx_job_error_message", length = Integer.MAX_VALUE)
-    private String awxJobErrorMessage;
-
-    @Column(name = "awx_template_link", length = Integer.MAX_VALUE)
-    private String awxTemplateLink;
-
-    @Column(name = "awx_template_name", length = Integer.MAX_VALUE)
-    private String awxTemplateName;
-
-    @Column(name = "awx_job_status", length = Integer.MAX_VALUE)
-    private String awxJobStatus;
-
-    @Column(name = "awx_job_artifacts", length = Integer.MAX_VALUE)
-    private String awxJobArtifacts;
-
     @ColumnDefault("true")
     @Column(name = "create_incidents")
     private Boolean createIncidents = true;
@@ -396,4 +336,18 @@ public class Job extends AbstractEntity {
     @Column(name = "tagging_action")
     @ColumnTransformer(write = "?::tagging_action")
     private TaggingAction taggingAction;
+
+    @Column(name = "awx_mcmp_label_id")
+    private Integer awxMcmpLabelId;
+
+    @Column(name = "awx_mcmp_label_name", length = Integer.MAX_VALUE)
+    private String awxMcmpLabelName;
+
+    @Column(name = "awx_mcmp_label_link", length = Integer.MAX_VALUE)
+    private String awxMcmpLabelLink;
+
+    @OneToMany(mappedBy = "job", cascade = CascadeType.ALL, orphanRemoval = true)
+    @OrderBy("id ASC")
+    @ToString.Exclude
+    private List<AwxJob> awxJobs = new ArrayList<>();
 }

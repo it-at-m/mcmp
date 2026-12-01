@@ -252,27 +252,13 @@
                       class="mr-2"
                     />
                   </template>
-                  <div
-                    v-if="item.awxTemplateType === 'template'"
-                    class="detail-content"
-                  >
+
+                  <div class="detail-content">
                     <div class="detail-row">
                       <span class="detail-label">AWX:</span>
                       <span class="detail-value">{{
                         item.awxApiDescription
                       }}</span>
-                    </div>
-                    <div class="detail-row">
-                      <span class="detail-label">Job:</span>
-                      <span class="detail-value links">
-                        <a
-                          :href="`${item.awxJobLink}`"
-                          target="_blank"
-                          rel="noopener noreferrer"
-                        >
-                          {{ item.awxJobId }}
-                        </a>
-                      </span>
                     </div>
                     <div class="detail-row">
                       <span class="detail-label">Template Typ:</span>
@@ -295,103 +281,27 @@
                       </span>
                     </div>
                     <div
-                      v-if="item.awxStartDate"
+                      v-if="item.awxMcmpLabelName || item.awxMcmpLabelLink"
                       class="detail-row"
                     >
-                      <span class="detail-label">AWX-Startzeit:</span>
-                      <span class="detail-value">{{
-                        item.awxStartDateFormatted
-                      }}</span>
-                    </div>
-                    <div
-                      v-if="item.awxEndDate"
-                      class="detail-row"
-                    >
-                      <span class="detail-label">AWX-Endzeit:</span>
-                      <span class="detail-value">{{
-                        item.awxEndDateFormatted
-                      }}</span>
-                    </div>
-                    <div
-                      v-if="item.awxJobDuration"
-                      class="detail-row"
-                    >
-                      <span class="detail-label">AWX-Laufzeit:</span>
-                      <span class="detail-value">{{
-                        formatDuration(item.awxJobDuration)
-                      }}</span>
-                    </div>
-                    <div
-                      v-if="item.awxError"
-                      class="detail-row"
-                    >
-                      <span class="detail-label">Fehlermeldung:</span>
-                      <span class="detail-value">{{ item.awxError }}</span>
-                    </div>
-                    <div
-                      v-if="item.awxJobOrg"
-                      class="detail-row"
-                    >
-                      <span class="detail-label">AWX Organisation:</span>
-                      <span class="detail-value">{{ item.awxJobOrg }}</span>
+                      <span class="detail-label">AWX Label:</span>
+                      <span class="detail-value links">
+                        <a
+                          v-if="item.awxMcmpLabelLink"
+                          :href="item.awxMcmpLabelLink"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          {{ item.awxMcmpLabelName }}
+                        </a>
+                        <span v-else>{{ item.awxMcmpLabelName }}</span>
+                      </span>
                     </div>
                     <div class="detail-row">
                       <span class="detail-label">AWX Gesamtstatus:</span>
                       <div class="detail-value">
                         <job-status-icon :status="item.awxStatus" />
                       </div>
-                    </div>
-                    <div
-                      v-if="item.awxJobStatus"
-                      class="detail-row"
-                    >
-                      <span class="detail-label">AWX Job Status:</span>
-                      <div class="detail-value">
-                        <job-status-icon :status="item.awxJobStatus" />
-                      </div>
-                    </div>
-                    <div
-                      v-if="item.awxJobFailed !== null"
-                      class="detail-row"
-                    >
-                      <span class="detail-label">Failed:</span>
-                      <span class="detail-value">{{ item.awxJobFailed }} </span>
-                    </div>
-                    <div
-                      v-if="item.awxJobReturnCompleted !== null"
-                      class="detail-row"
-                    >
-                      <span class="detail-label">Job Result Completed:</span>
-                      <span class="detail-value"
-                        >{{ item.awxJobReturnCompleted }}
-                      </span>
-                    </div>
-                    <div
-                      v-if="item.awxJobReturnMessage"
-                      class="detail-row"
-                    >
-                      <span class="detail-label">Job Result Message:</span>
-                      <pre class="detail-value description-text">{{
-                        item.awxJobReturnMessage
-                      }}</pre>
-                    </div>
-                    <div
-                      v-if="item.awxJobReturnData"
-                      class="detail-row"
-                    >
-                      <span class="detail-label">Job Result Data:</span>
-                      <pre class="detail-value description-text">{{
-                        item.awxJobReturnData
-                      }}</pre>
-                    </div>
-                    <div
-                      v-if="item.awxJobErrorMessage"
-                      class="detail-row"
-                    >
-                      <span class="detail-label">AWX Fehlermeldung:</span>
-                      <pre class="detail-value description-text">{{
-                        item.awxJobErrorMessage
-                      }}</pre>
                     </div>
                     <div
                       v-if="item.awxVariables"
@@ -407,307 +317,544 @@
                       class="detail-row"
                     >
                       <span class="detail-label">AWX ExtraVars:</span>
-                      <span class="detail-value description-text">
-                        <pre>{{ item.awxExtraVars }}</pre>
-                      </span>
-                    </div>
-                    <div
-                      v-if="item.awxJobArtifacts"
-                      class="detail-row"
-                    >
-                      <span class="detail-label">Artifacts:</span>
                       <pre class="detail-value description-text">{{
-                        item.awxJobArtifacts
+                        item.awxExtraVars
                       }}</pre>
                     </div>
                   </div>
 
-                  <!-- Job Nodes Tabelle -->
-                  <div
-                    v-if="item.awxTemplateType === 'workflow'"
-                    class="mt-1"
-                  >
+                  <!-- Alle AWX-Jobs -->
+                  <div class="mt-1">
                     <v-data-table
-                      v-model:expanded="expandedNodes[item.id]"
-                      :headers="nodeHeaders"
-                      :items="jobNodes[item.id] || []"
-                      :loading="nodesLoading[item.id]"
+                      :headers="awxJobHeaders"
+                      :items="jobAwxDetails[item.id]?.awxJobs ?? []"
+                      :loading="awxJobsLoading[item.id]"
                       density="compact"
                       class="elevation-0 border links"
                       hide-default-footer
-                      :items-per-page="-1"
                       show-expand
-                      item-value="nodeAlias"
+                      :items-per-page="-1"
+                      item-value="id"
                     >
+                      <template #item.awxJobId="{ item: awxJob }">
+                        <a
+                          v-if="awxJob.awxJobLink"
+                          :href="awxJob.awxJobLink"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          {{ awxJob.awxJobName || awxJob.awxJobId }}
+                        </a>
+                        <span v-else>{{
+                          awxJob.awxJobName || awxJob.awxJobId
+                        }}</span>
+                      </template>
+                      <template #item.awxJobStatus="{ item: awxJob }">
+                        <job-status-icon :status="awxJob.awxJobStatus" />
+                      </template>
+                      <template #item.awxTemplateLink="{ item: awxJob }">
+                        <a
+                          v-if="awxJob.awxTemplateLink"
+                          :href="awxJob.awxTemplateLink"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          {{ awxJob.awxTemplateName }}
+                        </a>
+                        <span v-else>{{ awxJob.awxTemplateName }}</span>
+                      </template>
+                      <template #item.awxStartDate="{ item: awxJob }">
+                        {{ formatToBerlinDateTime(awxJob.awxStartDate) }}
+                      </template>
+                      <template #item.awxEndDate="{ item: awxJob }">
+                        {{ formatToBerlinDateTime(awxJob.awxEndDate) }}
+                      </template>
+                      <template #item.awxDuration="{ item: awxJob }">
+                        {{ formatDuration(awxJob.awxDuration) }}
+                      </template>
+
                       <template
-                        #item.data-table-expand="{
-                          internalItem,
-                          isExpanded,
-                          toggleExpand,
-                          item: node,
-                        }"
-                      >
-                        <v-btn
-                          v-if="node.jobStatus !== 'not executed'"
-                          :icon="
-                            isExpanded(internalItem) ? '$collapse' : '$expand'
-                          "
-                          variant="text"
-                          density="comfortable"
-                          @click="toggleExpand(internalItem)"
-                        ></v-btn>
-                      </template>
-                      <template #item.nodeAlias="{ item: node }">
-                        <div
-                          :style="{
-                            paddingLeft:
-                              Math.max(0, (node.jobDepth || 0) - 1) * 20 + 'px',
-                          }"
-                        >
-                          <span v-if="(node.jobDepth || 0) > 0">└─ </span>
-                          <a
-                            v-if="node.jobAwxLink"
-                            :href="node.jobAwxLink"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                          >
-                            {{ node.nodeAlias }}
-                          </a>
-                          <span v-else>{{ node.nodeAlias }}</span>
-                        </div>
-                      </template>
-                      <template #item.jobStatus="{ item: node }">
-                        <div style="display: flex; align-items: center">
-                          <job-status-icon :status="node.jobStatus" />
-                          <v-tooltip
-                            v-if="node.jobIsRootCause"
-                            text="Root Cause"
-                          >
-                            <template #activator="{ props: activatorProps }">
-                              <v-icon
-                                v-bind="activatorProps"
-                                :icon="mdiCheckCircle"
-                                color="error"
-                                class="ml-1"
-                              />
-                            </template>
-                          </v-tooltip>
-                        </div>
-                      </template>
-                      <template #item.jobReturnMessage="{ item: node }">
-                        <v-tooltip
-                          v-if="
-                            node.jobReturnMessage &&
-                            node.jobReturnMessage.length > 10
-                          "
-                          :text="node.jobReturnMessage"
-                        >
-                          <template #activator="{ props: activatorProps }">
-                            <span v-bind="activatorProps">{{
-                              truncateString(node.jobReturnMessage, 10)
-                            }}</span>
-                          </template>
-                        </v-tooltip>
-                        <span v-else>{{ node.jobReturnMessage }}</span>
-                      </template>
-                      <template #item.jobErrorMessage="{ item: node }">
-                        <v-tooltip
-                          v-if="
-                            node.jobErrorMessage &&
-                            node.jobErrorMessage.length > 10
-                          "
-                          :text="node.jobErrorMessage"
-                        >
-                          <template #activator="{ props: activatorProps }">
-                            <span v-bind="activatorProps">{{
-                              truncateString(node.jobErrorMessage, 10)
-                            }}</span>
-                          </template>
-                        </v-tooltip>
-                        <span v-else>{{ node.jobErrorMessage }}</span>
-                      </template>
-                      <template #item.jobStarted="{ item: node }">
-                        {{ formatToBerlinDateTime(node.jobStarted) }}
-                      </template>
-                      <template #item.jobFinished="{ item: node }">
-                        {{ formatToBerlinDateTime(node.jobFinished) }}
-                      </template>
-                      <template #item.jobDuration="{ item: node }">
-                        {{ formatDuration(node.jobDuration) }}
-                      </template>
-                      <template #item.jobReturnCompleted="{ item: node }">
-                        <v-tooltip
-                          v-if="node.jobReturnCompleted !== null"
-                          :text="node.jobReturnCompleted ? 'true' : 'false'"
-                        >
-                          <template #activator="{ props: activatorProps }">
-                            <v-icon
-                              v-bind="activatorProps"
-                              :icon="
-                                node.jobReturnCompleted
-                                  ? mdiCheckCircle
-                                  : mdiCloseCircle
-                              "
-                              :color="
-                                node.jobReturnCompleted ? 'success' : 'error'
-                              "
-                            />
-                          </template>
-                        </v-tooltip>
-                      </template>
-                      <template
-                        #expanded-row="{ item: node, columns: nodeColumns }"
+                        #expanded-row="{ item: awxJob, columns: awxColumns }"
                       >
                         <tr>
-                          <td :colspan="nodeColumns.length">
+                          <td :colspan="awxColumns.length">
                             <div class="pa-4 node-details-expanded">
                               <div
-                                v-if="node.awxDescription"
+                                v-if="awxJob.awxJobName"
                                 class="detail-row"
                               >
-                                <span class="detail-label">AWX:</span>
+                                <span class="detail-label">AWX Job Name:</span>
                                 <span class="detail-value">{{
-                                  node.awxDescription
+                                  awxJob.awxJobName
                                 }}</span>
                               </div>
                               <div class="detail-row">
                                 <span class="detail-label">Job:</span>
                                 <span class="detail-value links">
                                   <a
-                                    v-if="node.jobAwxLink"
-                                    :href="node.jobAwxLink"
+                                    v-if="awxJob.awxJobLink"
+                                    :href="awxJob.awxJobLink"
                                     target="_blank"
                                     rel="noopener noreferrer"
                                   >
-                                    {{ node.jobId }}
+                                    {{ awxJob.awxJobId }}
                                   </a>
-                                  <span v-else>{{ node.jobId }}</span>
+                                  <span v-else>{{ awxJob.awxJobId }}</span>
                                 </span>
                               </div>
                               <div class="detail-row">
-                                <span class="detail-label">Template ID:</span>
+                                <span class="detail-label">Template:</span>
                                 <span class="detail-value links">
                                   <a
-                                    v-if="node.templateLink"
-                                    :href="node.templateLink"
+                                    v-if="awxJob.awxTemplateLink"
+                                    :href="awxJob.awxTemplateLink"
                                     target="_blank"
                                     rel="noopener noreferrer"
                                   >
-                                    {{ node.templateId }}
+                                    {{ awxJob.awxTemplateName }}
                                   </a>
-                                  <span v-else>{{ node.templateId }}</span>
+                                  <span v-else>{{
+                                    awxJob.awxTemplateName
+                                  }}</span>
                                 </span>
                               </div>
-                              <div class="detail-row">
-                                <span class="detail-label">AWX-Startzeit:</span>
-                                <span class="detail-value">
-                                  {{
-                                    formatToBerlinDateTime(node.jobStarted)
-                                  }}</span
-                                >
-                              </div>
-                              <div class="detail-row">
-                                <span class="detail-label">AWX-Endzeit:</span>
-                                <span class="detail-value">
-                                  {{
-                                    formatToBerlinDateTime(node.jobFinished)
-                                  }}</span
-                                >
-                              </div>
-                              <div class="detail-row">
-                                <span class="detail-label">AWX-Laufzeit:</span>
-                                <span class="detail-value">{{
-                                  formatDuration(node.jobDuration)
-                                }}</span>
-                              </div>
                               <div
-                                v-if="node.jobDepth === 0"
+                                v-if="awxJob.awxJobOrg"
                                 class="detail-row"
                               >
                                 <span class="detail-label"
-                                  >AWX Gesamtstatus:</span
+                                  >AWX Organisation:</span
                                 >
-                                <div class="detail-value">
-                                  <job-status-icon :status="node.awxStatus" />
-                                </div>
+                                <span class="detail-value">{{
+                                  awxJob.awxJobOrg
+                                }}</span>
                               </div>
                               <div class="detail-row">
                                 <span class="detail-label"
                                   >AWX Job Status:</span
                                 >
                                 <div class="detail-value">
-                                  <job-status-icon :status="node.jobStatus" />
+                                  <job-status-icon
+                                    :status="awxJob.awxJobStatus"
+                                  />
                                 </div>
                               </div>
-                              <div class="detail-row">
+                              <div
+                                v-if="
+                                  awxJob.awxJobReturnCompleted !== null &&
+                                  awxJob.awxJobReturnCompleted !== undefined
+                                "
+                                class="detail-row"
+                              >
                                 <span class="detail-label"
                                   >Job Result Completed:</span
                                 >
                                 <span class="detail-value">{{
-                                  node.jobReturnCompleted
+                                  awxJob.awxJobReturnCompleted
                                 }}</span>
                               </div>
-                              <div class="detail-row">
+                              <div
+                                v-if="awxJob.awxJobReturnMessage"
+                                class="detail-row"
+                              >
                                 <span class="detail-label"
                                   >Job Result Message:</span
                                 >
-                                <pre class="description-text">{{
-                                  node.jobReturnMessage
+                                <pre class="detail-value description-text">{{
+                                  awxJob.awxJobReturnMessage
                                 }}</pre>
                               </div>
-                              <div class="detail-row">
+                              <div
+                                v-if="awxJob.awxJobReturnData"
+                                class="detail-row"
+                              >
                                 <span class="detail-label"
                                   >Job Result Data:</span
                                 >
-                                <pre class="description-text">{{
-                                  node.jobReturnData
+                                <pre class="detail-value description-text">{{
+                                  awxJob.awxJobReturnData
                                 }}</pre>
                               </div>
                               <div
-                                v-if="node.jobErrorMessage"
-                                class="detail-row"
-                              >
-                                <span class="detail-label">Error:</span>
-                                <pre class="description-text">{{
-                                  node.jobErrorMessage
-                                }}</pre>
-                              </div>
-                              <div
-                                v-if="
-                                  node.jobDepth === 0 && node.awxLaunchRequest
-                                "
+                                v-if="awxJob.awxJobErrorMessage"
                                 class="detail-row"
                               >
                                 <span class="detail-label"
-                                  >AWX Launch Request:</span
+                                  >AWX Fehlermeldung:</span
                                 >
-                                <pre class="description-text">{{
-                                  node.awxLaunchRequest
+                                <pre class="detail-value description-text">{{
+                                  awxJob.awxJobErrorMessage
                                 }}</pre>
                               </div>
                               <div
-                                v-if="
-                                  node.jobExtraVars &&
-                                  ((node.jobDepth === 0 &&
-                                    !node.awxLaunchRequest) ||
-                                    (node.jobDepth ?? 0) > 0)
-                                "
+                                v-if="awxJob.awxError"
                                 class="detail-row"
                               >
-                                <span class="detail-label">ExtraVars:</span>
-                                <pre class="description-text">{{
-                                  node.jobExtraVars
-                                }}</pre>
+                                <span class="detail-label">Fehlermeldung:</span>
+                                <span class="detail-value">{{
+                                  awxJob.awxError
+                                }}</span>
                               </div>
                               <div
-                                v-if="node.jobArtifacts"
+                                v-if="awxJob.awxArtifacts"
                                 class="detail-row"
                               >
                                 <span class="detail-label">Artifacts:</span>
-                                <pre class="description-text">{{
-                                  node.jobArtifacts
+                                <pre class="detail-value description-text">{{
+                                  awxJob.awxArtifacts
                                 }}</pre>
                               </div>
+                            </div>
+
+                            <!-- Nodes dieses AWX-Jobs -->
+                            <div
+                              v-if="awxJob.awxNodes?.length"
+                              class="mt-1 node-table-indent"
+                            >
+                              <v-data-table
+                                v-model:expanded="expandedNodes[awxJob.id ?? 0]"
+                                :headers="nodeHeaders"
+                                :items="awxJob.awxNodes"
+                                density="compact"
+                                class="elevation-0 border links"
+                                hide-default-footer
+                                :items-per-page="-1"
+                                show-expand
+                                item-value="nodeAlias"
+                              >
+                                <template
+                                  #item.data-table-expand="{
+                                    internalItem,
+                                    isExpanded,
+                                    toggleExpand,
+                                    item: node,
+                                  }"
+                                >
+                                  <v-btn
+                                    v-if="node.jobStatus !== 'not executed'"
+                                    :icon="
+                                      isExpanded(internalItem)
+                                        ? '$collapse'
+                                        : '$expand'
+                                    "
+                                    variant="text"
+                                    density="comfortable"
+                                    @click="toggleExpand(internalItem)"
+                                  ></v-btn>
+                                </template>
+                                <template #item.nodeAlias="{ item: node }">
+                                  <div
+                                    :style="{
+                                      paddingLeft:
+                                        Math.max(0, (node.jobDepth || 0) - 1) *
+                                          20 +
+                                        'px',
+                                    }"
+                                  >
+                                    <span v-if="(node.jobDepth || 0) > 0"
+                                      >└─
+                                    </span>
+                                    <a
+                                      v-if="node.jobAwxLink"
+                                      :href="node.jobAwxLink"
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                    >
+                                      {{ node.nodeAlias }}
+                                    </a>
+                                    <span v-else>{{ node.nodeAlias }}</span>
+                                  </div>
+                                </template>
+                                <template #item.jobStatus="{ item: node }">
+                                  <div
+                                    style="display: flex; align-items: center"
+                                  >
+                                    <job-status-icon :status="node.jobStatus" />
+                                    <v-tooltip
+                                      v-if="node.jobIsRootCause"
+                                      text="Root Cause"
+                                    >
+                                      <template
+                                        #activator="{ props: activatorProps }"
+                                      >
+                                        <v-icon
+                                          v-bind="activatorProps"
+                                          :icon="mdiCheckCircle"
+                                          color="error"
+                                          class="ml-1"
+                                        />
+                                      </template>
+                                    </v-tooltip>
+                                  </div>
+                                </template>
+                                <template
+                                  #item.jobReturnMessage="{ item: node }"
+                                >
+                                  <v-tooltip
+                                    v-if="
+                                      node.jobReturnMessage &&
+                                      node.jobReturnMessage.length > 10
+                                    "
+                                    :text="node.jobReturnMessage"
+                                  >
+                                    <template
+                                      #activator="{ props: activatorProps }"
+                                    >
+                                      <span v-bind="activatorProps">{{
+                                        truncateString(
+                                          node.jobReturnMessage,
+                                          10
+                                        )
+                                      }}</span>
+                                    </template>
+                                  </v-tooltip>
+                                  <span v-else>{{
+                                    node.jobReturnMessage
+                                  }}</span>
+                                </template>
+                                <template
+                                  #item.jobErrorMessage="{ item: node }"
+                                >
+                                  <v-tooltip
+                                    v-if="
+                                      node.jobErrorMessage &&
+                                      node.jobErrorMessage.length > 10
+                                    "
+                                    :text="node.jobErrorMessage"
+                                  >
+                                    <template
+                                      #activator="{ props: activatorProps }"
+                                    >
+                                      <span v-bind="activatorProps">{{
+                                        truncateString(node.jobErrorMessage, 10)
+                                      }}</span>
+                                    </template>
+                                  </v-tooltip>
+                                  <span v-else>{{ node.jobErrorMessage }}</span>
+                                </template>
+                                <template #item.jobStarted="{ item: node }">
+                                  {{ formatToBerlinDateTime(node.jobStarted) }}
+                                </template>
+                                <template #item.jobFinished="{ item: node }">
+                                  {{ formatToBerlinDateTime(node.jobFinished) }}
+                                </template>
+                                <template #item.jobDuration="{ item: node }">
+                                  {{ formatDuration(node.jobDuration) }}
+                                </template>
+                                <template
+                                  #item.jobReturnCompleted="{ item: node }"
+                                >
+                                  <v-tooltip
+                                    v-if="node.jobReturnCompleted !== null"
+                                    :text="
+                                      node.jobReturnCompleted ? 'true' : 'false'
+                                    "
+                                  >
+                                    <template
+                                      #activator="{ props: activatorProps }"
+                                    >
+                                      <v-icon
+                                        v-bind="activatorProps"
+                                        :icon="
+                                          node.jobReturnCompleted
+                                            ? mdiCheckCircle
+                                            : mdiCloseCircle
+                                        "
+                                        :color="
+                                          node.jobReturnCompleted
+                                            ? 'success'
+                                            : 'error'
+                                        "
+                                      />
+                                    </template>
+                                  </v-tooltip>
+                                </template>
+                                <template
+                                  #expanded-row="{
+                                    item: node,
+                                    columns: nodeColumns,
+                                  }"
+                                >
+                                  <tr>
+                                    <td :colspan="nodeColumns.length">
+                                      <div class="pa-4 node-details-expanded">
+                                        <div
+                                          v-if="node.awxDescription"
+                                          class="detail-row"
+                                        >
+                                          <span class="detail-label">AWX:</span>
+                                          <span class="detail-value">{{
+                                            node.awxDescription
+                                          }}</span>
+                                        </div>
+                                        <div class="detail-row">
+                                          <span class="detail-label">Job:</span>
+                                          <span class="detail-value links">
+                                            <a
+                                              v-if="node.jobAwxLink"
+                                              :href="node.jobAwxLink"
+                                              target="_blank"
+                                              rel="noopener noreferrer"
+                                            >
+                                              {{ node.jobId }}
+                                            </a>
+                                            <span v-else>{{ node.jobId }}</span>
+                                          </span>
+                                        </div>
+                                        <div class="detail-row">
+                                          <span class="detail-label"
+                                            >Template ID:</span
+                                          >
+                                          <span class="detail-value links">
+                                            <a
+                                              v-if="node.templateLink"
+                                              :href="node.templateLink"
+                                              target="_blank"
+                                              rel="noopener noreferrer"
+                                            >
+                                              {{ node.templateId }}
+                                            </a>
+                                            <span v-else>{{
+                                              node.templateId
+                                            }}</span>
+                                          </span>
+                                        </div>
+                                        <div class="detail-row">
+                                          <span class="detail-label"
+                                            >AWX-Startzeit:</span
+                                          >
+                                          <span class="detail-value">
+                                            {{
+                                              formatToBerlinDateTime(
+                                                node.jobStarted
+                                              )
+                                            }}</span
+                                          >
+                                        </div>
+                                        <div class="detail-row">
+                                          <span class="detail-label"
+                                            >AWX-Endzeit:</span
+                                          >
+                                          <span class="detail-value">
+                                            {{
+                                              formatToBerlinDateTime(
+                                                node.jobFinished
+                                              )
+                                            }}</span
+                                          >
+                                        </div>
+                                        <div class="detail-row">
+                                          <span class="detail-label"
+                                            >AWX-Laufzeit:</span
+                                          >
+                                          <span class="detail-value">{{
+                                            formatDuration(node.jobDuration)
+                                          }}</span>
+                                        </div>
+                                        <div
+                                          v-if="node.jobDepth === 0"
+                                          class="detail-row"
+                                        >
+                                          <span class="detail-label"
+                                            >AWX Gesamtstatus:</span
+                                          >
+                                          <div class="detail-value">
+                                            <job-status-icon
+                                              :status="node.awxStatus"
+                                            />
+                                          </div>
+                                        </div>
+                                        <div class="detail-row">
+                                          <span class="detail-label"
+                                            >AWX Job Status:</span
+                                          >
+                                          <div class="detail-value">
+                                            <job-status-icon
+                                              :status="node.jobStatus"
+                                            />
+                                          </div>
+                                        </div>
+                                        <div class="detail-row">
+                                          <span class="detail-label"
+                                            >Job Result Completed:</span
+                                          >
+                                          <span class="detail-value">{{
+                                            node.jobReturnCompleted
+                                          }}</span>
+                                        </div>
+                                        <div class="detail-row">
+                                          <span class="detail-label"
+                                            >Job Result Message:</span
+                                          >
+                                          <pre class="description-text">{{
+                                            node.jobReturnMessage
+                                          }}</pre>
+                                        </div>
+                                        <div class="detail-row">
+                                          <span class="detail-label"
+                                            >Job Result Data:</span
+                                          >
+                                          <pre class="description-text">{{
+                                            node.jobReturnData
+                                          }}</pre>
+                                        </div>
+                                        <div
+                                          v-if="node.jobErrorMessage"
+                                          class="detail-row"
+                                        >
+                                          <span class="detail-label"
+                                            >Error:</span
+                                          >
+                                          <pre class="description-text">{{
+                                            node.jobErrorMessage
+                                          }}</pre>
+                                        </div>
+                                        <div
+                                          v-if="
+                                            node.jobDepth === 0 &&
+                                            node.awxLaunchRequest
+                                          "
+                                          class="detail-row"
+                                        >
+                                          <span class="detail-label"
+                                            >AWX Launch Request:</span
+                                          >
+                                          <pre class="description-text">{{
+                                            node.awxLaunchRequest
+                                          }}</pre>
+                                        </div>
+                                        <div
+                                          v-if="
+                                            node.jobExtraVars &&
+                                            ((node.jobDepth === 0 &&
+                                              !node.awxLaunchRequest) ||
+                                              (node.jobDepth ?? 0) > 0)
+                                          "
+                                          class="detail-row"
+                                        >
+                                          <span class="detail-label"
+                                            >ExtraVars:</span
+                                          >
+                                          <pre class="description-text">{{
+                                            node.jobExtraVars
+                                          }}</pre>
+                                        </div>
+                                        <div
+                                          v-if="node.jobArtifacts"
+                                          class="detail-row"
+                                        >
+                                          <span class="detail-label"
+                                            >Artifacts:</span
+                                          >
+                                          <pre class="description-text">{{
+                                            node.jobArtifacts
+                                          }}</pre>
+                                        </div>
+                                      </div>
+                                    </td>
+                                  </tr>
+                                </template>
+                              </v-data-table>
                             </div>
                           </td>
                         </tr>
@@ -862,9 +1009,9 @@
 </template>
 
 <script setup lang="ts">
+import type JobAwxDetails from "@/types/JobAwxDetails";
 import type JobIncidentSummary from "@/types/JobIncidentSummary";
 import type JobList from "@/types/JobList";
-import type JobNodeHierarchy from "@/types/JobNodeHierarchy";
 
 import {
   mdiArrowDown,
@@ -905,8 +1052,8 @@ const props = withDefaults(
     serverSide: false,
     totalItems: 0,
     itemsPerPageOptions: () => [10, 25, 50, 100],
-    showRefresh: false, // Neu
-    refreshIcon: mdiRefresh, // Neu
+    showRefresh: false,
+    refreshIcon: mdiRefresh,
     title: undefined,
   }
 );
@@ -962,47 +1109,48 @@ const incidentHeaders = [
   { title: "Abschlussnotiz", key: "closeNotes" },
 ] as const;
 
-const jobNodes = ref<Record<number, JobNodeHierarchy[]>>({});
-const nodesLoading = ref<Record<number, boolean>>({});
-
 const jobIncidents = ref<Record<number, JobIncidentSummary[]>>({});
 const incidentsLoading = ref<Record<number, boolean>>({});
 
 const sortBy = ref<string>("id");
 const sortDesc = ref<boolean>(true);
 
+const jobAwxDetails = ref<Record<number, JobAwxDetails>>({});
+const awxJobsLoading = ref<Record<number, boolean>>({});
+
+const awxJobHeaders = [
+  { title: "AWX Job", key: "awxJobId" },
+  { title: "Status", key: "awxJobStatus" },
+  { title: "Template", key: "awxTemplateLink" },
+  { title: "Startzeit", key: "awxStartDate" },
+  { title: "Endzeit", key: "awxEndDate" },
+  { title: "Laufzeit", key: "awxDuration" },
+];
+
+function loadAwxJobs(jobId: number) {
+  if (awxJobsLoading.value[jobId] || jobAwxDetails.value[jobId]) return;
+  awxJobsLoading.value[jobId] = true;
+  const fetchLoading = ref(false);
+  jobService
+    .getAwxJobs(fetchLoading, jobId)
+    .then((details) => {
+      jobAwxDetails.value[jobId] = details;
+    })
+    .finally(() => {
+      awxJobsLoading.value[jobId] = false;
+    });
+}
+
 watch(expanded, (newExpanded) => {
   newExpanded.forEach((id) => {
     const numericId = typeof id === "number" ? id : parseInt(id, 10);
-    const jobItem = props.history.find((h) => h.id === numericId);
+    loadAwxJobs(numericId);
 
-    if (jobItem) {
-      if (
-        jobItem.awxTemplateType === "workflow" &&
-        jobItem.awxStatus !== "running" &&
-        !jobNodes.value[numericId]
-      ) {
-        loadNodes(numericId);
-      }
-
-      if (!jobIncidents.value[numericId]) {
-        loadIncidents(numericId);
-      }
+    if (!jobIncidents.value[numericId]) {
+      loadIncidents(numericId);
     }
   });
 });
-
-async function loadNodes(jobId: number) {
-  const loadingRef = ref(false);
-  nodesLoading.value[jobId] = true;
-  try {
-    jobNodes.value[jobId] = await jobService.getJobHierarchy(loadingRef, jobId);
-  } catch (error) {
-    console.debug("Fehler beim Laden der Job-Nodes:", error);
-  } finally {
-    nodesLoading.value[jobId] = false;
-  }
-}
 
 async function loadIncidents(jobId: number) {
   const loadingRef = ref(false);
@@ -1146,5 +1294,10 @@ function formatTaggingAction(action: JobList["taggingAction"]) {
 .node-details-expanded {
   background-color: rgba(var(--v-theme-on-surface), 0.05);
   color: rgb(var(--v-theme-on-surface));
+}
+
+.node-table-indent {
+  margin-left: 24px;
+  padding-left: 8px;
 }
 </style>

@@ -1,4 +1,4 @@
-export default class JobNodeHierarchy {
+export default class AwxNodeHierarchy {
   constructor(
     public jobDepth: number | null,
     public nodeAlias: string | null,

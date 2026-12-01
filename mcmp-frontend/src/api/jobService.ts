@@ -1,6 +1,6 @@
 import type JobIncidentSummary from "@/types/JobIncidentSummary";
+import type JobAwxDetails from "@/types/JobAwxDetails";
 import type JobList from "@/types/JobList.ts";
-import type JobNodeHierarchy from "@/types/JobNodeHierarchy.ts";
 import type JobStatistics from "@/types/JobStatistics";
 import type { Page } from "@/types/Page";
 import type { Ref } from "vue";
@@ -272,14 +272,14 @@ export default {
     );
   },
 
-  getJobHierarchy(
-    loading: Ref<boolean>,
-    jobId: number
-  ): Promise<JobNodeHierarchy[]> {
-    return apiFetch<JobNodeHierarchy[]>(
-      `${getApiBase()}${JOB_BASE}/${jobId}/hierarchy`,
-      {},
-      loading
+  getAwxJobs(
+      loading: Ref<boolean>,
+      jobId: number
+  ): Promise<JobAwxDetails> {
+    return apiFetch<JobAwxDetails>(
+        `${getApiBase()}${JOB_BASE}/${jobId}/awx-jobs`,
+        {},
+        loading
     );
   },
 

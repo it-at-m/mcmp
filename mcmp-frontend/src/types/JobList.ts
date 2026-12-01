@@ -50,6 +50,9 @@ export default class JobList {
     public awxJobStatus: string,
     public awxJobDuration: number,
     public awxTemplateLink: string,
+    public awxMcmpLabelId: number,
+    public awxMcmpLabelName: string,
+    public awxMcmpLabelLink: string,
     public taggingAction: TaggingAction | null
   ) {}
 }

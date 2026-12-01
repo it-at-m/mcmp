@@ -88,13 +88,6 @@ class JobControllerReadEndpointsTest {
     // -----------------------------------------------------------------------------------------------------------------
 
     @Test
-    @WithMockUser(authorities = "ROLE_USER")
-    void hierarchy_plainUser_isAllowed_hasUserOrSpecialRole() throws Exception {
-        when(jobService.getJobHierarchy(1L)).thenReturn(List.of());
-        mockMvc.perform(get("/job/1/hierarchy")).andExpect(status().isOk());
-    }
-
-    @Test
     void hierarchy_unauthenticated_isRejected() throws Exception {
         // The minimal test filter chain has no AuthenticationEntryPoint. So this is
         // Spring Security's default rejection for anonymous access, not the app's 401.

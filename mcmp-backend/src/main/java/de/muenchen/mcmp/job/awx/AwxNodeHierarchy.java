@@ -1,8 +1,8 @@
-package de.muenchen.mcmp.job.node;
+package de.muenchen.mcmp.job.awx;
 
 import java.time.Instant;
 
-public interface JobNodeHierarchy {
+public interface AwxNodeHierarchy {
     Integer getJobDepth();
     String getNodeAlias();
     String getJobAwxLink();

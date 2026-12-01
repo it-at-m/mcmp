@@ -1,5 +1,7 @@
 package de.muenchen.mcmp.job;
 
+import de.muenchen.mcmp.common.ExceptionMessageConstants;
+import de.muenchen.mcmp.common.NotFoundException;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
@@ -17,8 +19,9 @@ import de.muenchen.mcmp.greenit.rightsizing.GreenItRightsizingRepository;
 import de.muenchen.mcmp.greenit.shutdown.GreenItShutdown;
 import de.muenchen.mcmp.greenit.shutdown.GreenItShutdownRepository;
 import de.muenchen.mcmp.infoblox.InfobloxService;
+import de.muenchen.mcmp.job.awx.AwxJobWithNodes;
+import de.muenchen.mcmp.job.awx.JobAwxDetailsDTO;
 import de.muenchen.mcmp.job.incident.JobIncidentSummary;
-import de.muenchen.mcmp.job.node.JobNodeHierarchy;
 import de.muenchen.mcmp.kubernetes.KubernetesCluster;
 import de.muenchen.mcmp.kubernetes.KubernetesClusterRepository;
 import de.muenchen.mcmp.kubernetes.KubernetesNamespace;
@@ -60,6 +63,7 @@ import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
@@ -128,8 +132,13 @@ public class JobService {
         return jobRepository.findIncidentSummariesByJobId(jobId);
     }
 
-    public List<JobNodeHierarchy> getJobHierarchy(final Long jobId) {
-        return jobRepository.findJobHierarchy(jobId);
+    public JobAwxDetailsDTO getAwxJobs(final Long jobId) {
+        final Job job = jobRepository.findById(jobId)
+                .orElseThrow(() -> new NotFoundException(String.format(ExceptionMessageConstants.MSG_NOT_FOUND, jobId)));
+        final List<AwxJobWithNodes> awxJobs = jobRepository.findAwxJobsByJobId(jobId).stream()
+                .map(awxJob -> AwxJobWithNodes.of(awxJob, jobRepository.findAwxNodesByAwxJobId(awxJob.getId())))
+                .toList();
+        return new JobAwxDetailsDTO(job.getAwxStatus().name(), awxJobs);
     }
 
     public List<JobStatistics> getJobStatistics(final LocalDate startDate, final LocalDate endDate) {
@@ -1759,9 +1768,9 @@ public class JobService {
         }
         try {
             // Beispiel: "17.09.2025 13:48:00"
-            java.time.format.DateTimeFormatter formatter = java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm:ss");
-            java.time.LocalDateTime startDateTime = java.time.LocalDateTime.parse(startDate, formatter);
-            java.time.LocalDateTime endDateTime = startDateTime.plusMinutes(durationInMinutes);
+            DateTimeFormatter formatter = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm:ss");
+            LocalDateTime startDateTime = LocalDateTime.parse(startDate, formatter);
+            LocalDateTime endDateTime = startDateTime.plusMinutes(durationInMinutes);
             return endDateTime.format(formatter);
         } catch (Exception e) {
             throw new RuntimeException(e);

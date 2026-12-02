@@ -325,7 +325,8 @@ public class JobServiceTest {
 
         JobService jobService = new JobService(
                 jobRepository, actionRepository, userRepository, null, appserviceRepository,
-                null, null, null, null, null, null, null, actionToJobMapper, null, kubernetesClusterRepository, null
+                null, null, null, null, null, null, null, actionToJobMapper, null,
+                kubernetesClusterRepository, null
         );
 
         when(jobRepository.save(any(Job.class))).thenAnswer(invocation -> invocation.getArgument(0));
@@ -338,6 +339,7 @@ public class JobServiceTest {
         when(appserviceRepository.findById(3005L)).thenReturn(Optional.of(appservice));
 
         KubernetesCluster testCluster = new KubernetesCluster();
+        testCluster.setId(4007L);
         testCluster.setEnvironment(EnvironmentType.K);
         KubernetesCluster prodCluster = new KubernetesCluster();
         prodCluster.setEnvironment(EnvironmentType.P);
@@ -370,7 +372,7 @@ public class JobServiceTest {
         awxExtraVars.put("pvLimit", 1);
         awxExtraVars.put("logging", "no");
         awxExtraVars.put("quayOrga", "");
-        jobService.openshiftNamespaceOrder(awxExtraVars, "OPENSHIFT_NAMESPACE_ORDER");
+        jobService.openshiftNamespaceOrder(awxExtraVars, "OPENSHIFT_NAMESPACE_ORDER", appservice, testCluster);
 
         ArgumentCaptor<Job> jobCaptor = ArgumentCaptor.forClass(Job.class);
         verify(jobRepository, times(1)).save(jobCaptor.capture());
@@ -405,7 +407,7 @@ public class JobServiceTest {
         awxExtraVars.put("namespaceName", "cap-prod-ns");
 
         assertThrows(BusinessValidationException.class,
-                () -> jobService.openshiftNamespaceOrder(awxExtraVars, "OPENSHIFT_NAMESPACE_ORDER"));
+                () -> jobService.findOpenshiftClusterForAppservice(appservice));
         verify(jobRepository, never()).save(any(Job.class));
     }
 
@@ -713,6 +715,7 @@ public class JobServiceTest {
         Appservice appservice = new Appservice();
         appservice.setId(2002L);
         appservice.setNumber("SNSVC0001");
+        appservice.setEnvironment(EnvironmentType.C);
         when(appserviceRepository.findById(2002L)).thenReturn(Optional.of(appservice));
 
         jobService.paketshopRepoCreate("PAKETSHOP_REPO_CREATE", "my-repo-test", 2002L,

@@ -8,6 +8,7 @@ import de.muenchen.mcmp.clients.awx.AwxOrgTeamService;
 import de.muenchen.mcmp.cloud.Cloud;
 import de.muenchen.mcmp.errorlog.ErrorLogService;
 import de.muenchen.mcmp.kubernetes.KubernetesNamespaceService;
+import de.muenchen.mcmp.kubernetes.KubernetesNamespaceRepository;
 import de.muenchen.mcmp.loadbalancer.LoadbalancerService;
 import de.muenchen.mcmp.loadbalancer.UnifiedLoadbalancer;
 import de.muenchen.mcmp.loadbalancer.UnifiedLoadbalancerPoolDTO;
@@ -94,6 +95,10 @@ class JobControllerValidRequestsTest {
     private RepositoryService repositoryService;
     @MockitoBean
     private KubernetesNamespaceService kubernetesNamespaceService;
+    @MockitoBean
+    private KubernetesNamespaceRepository kubernetesNamespaceRepository;
+    @MockitoBean
+    private JobRepository jobRepository;
     @MockitoBean
     private AwxOrgTeamService awxOrgTeamService;
     @MockitoBean
@@ -477,12 +482,17 @@ class JobControllerValidRequestsTest {
     private static final long REPO_ID = 4004L;
 
     private void allowPaketshopRepository(final boolean canEdit) {
+        allowPaketshopRepository(canEdit, EnvironmentType.K);
+    }
+
+    private void allowPaketshopRepository(final boolean canEdit, final EnvironmentType environment) {
         final Repository repository = new Repository();
         repository.setId(REPO_ID);
         repository.setName("my-repo-test");
         repository.setLockStatus(RepositoryLockStatus.OPEN);
         final Appservice appservice = new Appservice();
         appservice.setId(APPSERVICE_ID);
+        appservice.setEnvironment(environment);
         repository.setAppservices(new LinkedHashSet<>(Set.of(appservice)));
         when(repositoryService.findByNameWithAppservices("my-repo-test")).thenReturn(Optional.of(repository));
         when(repositoryService.canUserEditRepository(REPO_ID)).thenReturn(canEdit);
@@ -510,6 +520,7 @@ class JobControllerValidRequestsTest {
     void paketshopRepoCreate_validPayload_succeeds() throws Exception {
         final Appservice appservice = new Appservice();
         appservice.setId(APPSERVICE_ID);
+        appservice.setEnvironment(EnvironmentType.C);
         when(appserviceService.getAppservice(APPSERVICE_ID)).thenReturn(appservice);
         when(appserviceService.canUserEditAppservice(APPSERVICE_ID)).thenReturn(true);
         perform("PAKETSHOP_REPO_CREATE", "{\"appserviceId\":2002,\"name\":\"my-repo-test\"}");
@@ -517,7 +528,7 @@ class JobControllerValidRequestsTest {
 
     @Test
     void paketshopRepoCopy_validPayload_succeeds() throws Exception {
-        allowPaketshopRepository(true);
+        allowPaketshopRepository(true, EnvironmentType.P);
         perform("PAKETSHOP_REPO_COPY", "{\"name\":\"my-copy-prod\",\"copy-from\":\"my-repo-test\"}");
     }
 

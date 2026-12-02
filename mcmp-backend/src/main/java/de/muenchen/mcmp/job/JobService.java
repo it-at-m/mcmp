@@ -1151,10 +1151,10 @@ public class JobService {
     // -----------------------------------------------------------------------------------------------------------------
     // Openshift JOBs
     // -----------------------------------------------------------------------------------------------------------------
-    public void openshiftNamespaceOrder(final Map<String, Object> awxExtraVars, final String openshift_namespace_order_identifier) {
-        final Long appserviceId = Long.valueOf(awxExtraVars.get("appserviceId").toString());
-        final Appservice appservice = getAppserviceOrThrow(appserviceId);
-
+    public void openshiftNamespaceOrder(final Map<String, Object> awxExtraVars,
+                                        final String openshift_namespace_order_identifier,
+                                        final Appservice appservice,
+                                        final KubernetesCluster cluster) {
         final String capAdmins = appservice.getChangeGroup() == null
                 ? ""
                 : appservice.getChangeGroup().getUsers().stream()
@@ -1175,15 +1175,15 @@ public class JobService {
         params.put("cap_logging", awxExtraVars.get("logging"));
         params.put("cap_quayorga", awxExtraVars.get("quayOrga"));
 
-        final KubernetesCluster cluster = findOpenshiftClusterForAppservice(appservice);
+        final String namespaceName = (String) params.get("cap_project");
 
         createJob(openshift_namespace_order_identifier, null, appservice, params, new HashMap<>(), job -> {
-            job.setHostname((String) params.get("cap_project"));
+            job.setHostname(namespaceName);
             job.setKubernetesCluster(cluster);
         });
     }
 
-    private KubernetesCluster findOpenshiftClusterForAppservice(final Appservice appservice) {
+    public KubernetesCluster findOpenshiftClusterForAppservice(final Appservice appservice) {
         final EnvironmentType clusterEnvironment = switch (appservice.getEnvironment()) {
             case C, K -> EnvironmentType.K;
             case P -> EnvironmentType.P;

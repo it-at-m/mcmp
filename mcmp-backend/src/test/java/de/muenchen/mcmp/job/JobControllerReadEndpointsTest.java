@@ -7,6 +7,7 @@ import de.muenchen.mcmp.config.app.MaintenanceModeInterceptor;
 import de.muenchen.mcmp.configuration.nfcconverter.NfcRequestFilter;
 import de.muenchen.mcmp.errorlog.ErrorLogService;
 import de.muenchen.mcmp.kubernetes.KubernetesNamespaceService;
+import de.muenchen.mcmp.kubernetes.KubernetesNamespaceRepository;
 import de.muenchen.mcmp.loadbalancer.LoadbalancerService;
 import de.muenchen.mcmp.mountPoint.MountPointService;
 import de.muenchen.mcmp.network.NetworkService;
@@ -78,6 +79,10 @@ class JobControllerReadEndpointsTest {
     private RepositoryService repositoryService;
     @MockitoBean
     private KubernetesNamespaceService kubernetesNamespaceService;
+    @MockitoBean
+    private KubernetesNamespaceRepository kubernetesNamespaceRepository;
+    @MockitoBean
+    private JobRepository jobRepository;
     @MockitoBean
     private AwxOrgTeamService awxOrgTeamService;
     @MockitoBean

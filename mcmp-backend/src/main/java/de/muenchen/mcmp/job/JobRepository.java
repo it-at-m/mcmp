@@ -63,9 +63,48 @@ public interface JobRepository extends JpaRepository<Job, Long> {
     @Query("UPDATE Job j SET j.notification = false WHERE j.user.username = :username AND j.notification = true")
     void resetNotificationsByUsername(@Param("username") String username);
 
-    // If you make changes to the SQL query, be sure to update the idx_job_server_unfinished index in the job table!
-    @Query(value = "SELECT j.hostname FROM cmp.job j WHERE j.tagging_action = 'SERVER' AND j.status NOT IN ('successful', 'failed', 'error', 'canceled', 'rejected')", nativeQuery = true)
-    List<String> findHostnamesForActiveServerInstallations();
+    @Query(value = """
+        SELECT j.hostname FROM cmp.job j
+        WHERE (j.tagging_action = 'SERVER' OR j.action_identifier = :loadbalancerAction)
+          AND j.status NOT IN ('successful', 'failed', 'error', 'canceled', 'rejected')
+        """, nativeQuery = true)
+    List<String> findHostnamesForActiveDnsCreations(@Param("loadbalancerAction") String loadbalancerAction);
+
+    @Query(value = """
+        SELECT EXISTS (
+            SELECT 1
+            FROM cmp.job j
+            WHERE (j.tagging_action = 'SERVER' OR j.action_identifier = :loadbalancerAction)
+              AND LOWER(j.hostname) = LOWER(:hostname)
+              AND j.status NOT IN ('successful', 'failed', 'error', 'canceled', 'rejected')
+        )
+        """, nativeQuery = true)
+    boolean existsActiveDnsCreation(@Param("loadbalancerAction") String loadbalancerAction,
+                                    @Param("hostname") String hostname);
+
+    @Query(value = """
+        SELECT EXISTS (
+            SELECT 1 FROM cmp.job j
+            WHERE j.action_identifier IN (:actionIdentifiers)
+              AND j.hostname = :hostname
+              AND j.status NOT IN ('successful', 'failed', 'error', 'canceled', 'rejected')
+        )
+        """, nativeQuery = true)
+    boolean existsActiveResourceCreation(@Param("actionIdentifiers") List<String> actionIdentifiers,
+                                         @Param("hostname") String hostname);
+
+    @Query(value = """
+        SELECT EXISTS (
+            SELECT 1 FROM cmp.job j
+            WHERE j.action_identifier = :actionIdentifier
+              AND j.hostname = :hostname
+              AND (j.kubernetes_cluster_id = :clusterId OR j.kubernetes_cluster_id IS NULL)
+              AND j.status NOT IN ('successful', 'failed', 'error', 'canceled', 'rejected')
+        )
+        """, nativeQuery = true)
+    boolean existsActiveNamespaceCreation(@Param("actionIdentifier") String actionIdentifier,
+                                          @Param("hostname") String hostname,
+                                          @Param("clusterId") Long clusterId);
 
     @Query(value = """
             WITH job_durations AS (

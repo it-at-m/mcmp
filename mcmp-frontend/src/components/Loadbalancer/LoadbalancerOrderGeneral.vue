@@ -70,7 +70,7 @@
     </v-row>
     <v-row>
       <v-col>
-        <common-alert type="info">
+        <common-alert :type="dnsError || dnsConflict ? 'error' : 'info'">
           Vorraussichtlicher DNS Eintrag:
           <v-progress-circular
             v-if="dnsLoading"
@@ -78,6 +78,12 @@
             size="16"
           />
           <strong v-else>{{ expectedDnsEntry }}</strong>
+          <div
+            v-if="dnsError"
+            class="mt-1"
+          >
+            {{ dnsError }}
+          </div>
         </common-alert>
       </v-col>
     </v-row>
@@ -111,6 +117,8 @@ const offset = ref(0);
 const limit = 50;
 const hasMore = ref(true);
 const expectedDnsEntry = ref("");
+const dnsError = ref("");
+const dnsConflict = ref(false);
 const dnsLoading = ref(false);
 const debounceTimer = ref<number | null>(null);
 const DEBOUNCE_MS = 500;
@@ -182,8 +190,12 @@ function debouncedGenerateDnsEntry() {
 
 function generateDnsEntry() {
   nextTick(() => {
+    dnsError.value = "";
+    expectedDnsEntry.value = "";
+    dnsConflict.value = false;
     if (!dns.value || !ldblOrder.value.appservice) {
-      expectedDnsEntry.value = "";
+      dnsAvailable.value = true;
+      ldblOrder.value.dns = "";
       return;
     }
 
@@ -191,26 +203,39 @@ function generateDnsEntry() {
 
     // Validate format before calling backend
     if (dnsName.length < 2 || dnsName.length > 64) {
-      expectedDnsEntry.value = "";
+      dnsAvailable.value = true;
+      ldblOrder.value.dns = "";
       return;
     }
 
     if (!/^[a-z0-9-]+$/.test(dnsName)) {
-      expectedDnsEntry.value = "";
+      dnsAvailable.value = true;
+      ldblOrder.value.dns = "";
       return;
     }
 
-    expectedDnsEntry.value = "";
+    dnsAvailable.value = false;
+    ldblOrder.value.dns = "";
 
     infobloxFQDNService
       .getFreeDnsEntry(dnsLoading, dnsName, ldblOrder.value.appservice.id)
       .then((responseDnsEntry) => {
         expectedDnsEntry.value = responseDnsEntry;
         ldblOrder.value.dns = responseDnsEntry;
+        dnsAvailable.value = true;
       })
-      .catch(() => {
-        expectedDnsEntry.value =
-          "Fehler bei der DNS-Abfrage / DNS Eintrag bereits vergeben";
+      .catch((error: unknown) => {
+        dnsAvailable.value = false;
+        const message = error instanceof Error ? error.message : "";
+        if (isDnsNameConflict(message)) {
+          expectedDnsEntry.value = `${dnsName}.muenchen.de`;
+          dnsConflict.value = true;
+          dnsError.value = message;
+        } else {
+          dnsError.value =
+            message ||
+            "Fehler bei der DNS-Abfrage / DNS Eintrag bereits vergeben";
+        }
       });
   });
 }
@@ -222,7 +247,18 @@ watch(
       debouncedGenerateDnsEntry();
     } else {
       expectedDnsEntry.value = "";
+      dnsError.value = "";
+      dnsConflict.value = false;
+      dnsAvailable.value = true;
+      ldblOrder.value.dns = "";
     }
   }
 );
+
+function isDnsNameConflict(message: string): boolean {
+  return (
+    /bereits durch einen aktiven (Auftrag|Job) reserviert/i.test(message) ||
+    /existiert bereits in Infoblox/i.test(message)
+  );
+}
 </script>

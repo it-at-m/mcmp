@@ -22,7 +22,7 @@ export default {
       getConfig()
     )
       .then(async (response) => {
-        await defaultResponseHandler(response);
+        await defaultResponseHandler(response, false, undefined, true);
         return response.text();
       })
       .finally(() => {

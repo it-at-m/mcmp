@@ -10,7 +10,9 @@ import de.muenchen.mcmp.config.app.MaintenanceModeConfiguration;
 import de.muenchen.mcmp.config.app.MaintenanceModeInterceptor;
 import de.muenchen.mcmp.configuration.nfcconverter.NfcRequestFilter;
 import de.muenchen.mcmp.errorlog.ErrorLogService;
+import de.muenchen.mcmp.kubernetes.KubernetesCluster;
 import de.muenchen.mcmp.kubernetes.KubernetesNamespaceService;
+import de.muenchen.mcmp.kubernetes.KubernetesNamespaceRepository;
 import de.muenchen.mcmp.loadbalancer.LoadbalancerService;
 import de.muenchen.mcmp.loadbalancer.UnifiedLoadbalancer;
 import de.muenchen.mcmp.loadbalancer.UnifiedLoadbalancerMemberDTO;
@@ -61,7 +63,9 @@ import java.util.Set;
 
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
@@ -108,6 +112,10 @@ class JobControllerWebTest {
     private RepositoryService repositoryService;
     @MockitoBean
     private KubernetesNamespaceService kubernetesNamespaceService;
+    @MockitoBean
+    private KubernetesNamespaceRepository kubernetesNamespaceRepository;
+    @MockitoBean
+    private JobRepository jobRepository;
     @MockitoBean
     private AwxOrgTeamService awxOrgTeamService;
     @MockitoBean
@@ -324,11 +332,32 @@ class JobControllerWebTest {
              "nodeSelector":"worker","ingress":"web2tier","memoryLimit":"4Gi",
              "pvLimit":2,"podLimit":8,"logging":"no","quayOrga":"my-org"}""";
 
-    private void stubOpenshiftNamespaceOrderAppserviceChecksPass() {
+    private KubernetesCluster stubOpenshiftNamespaceOrderAppserviceChecksPass() {
         final Appservice appservice = new Appservice();
         appservice.setId(APPSERVICE_ID);
+        appservice.setEnvironment(EnvironmentType.C);
         when(appserviceService.getAppservice(APPSERVICE_ID)).thenReturn(appservice);
         when(appserviceService.canUserEditAppservice(APPSERVICE_ID)).thenReturn(true);
+        final KubernetesCluster cluster = new KubernetesCluster();
+        cluster.setId(4007L);
+        cluster.setEnvironment(EnvironmentType.K);
+        when(jobService.findOpenshiftClusterForAppservice(appservice)).thenReturn(cluster);
+        return cluster;
+    }
+
+    @Test
+    void namespaceNameAvailability_existingOrPendingNamespaceIsUnavailable() throws Exception {
+        stubOpenshiftNamespaceOrderAppserviceChecksPass();
+        when(kubernetesNamespaceRepository.existsByCluster_IdAndNameIgnoreCase(4007L, "my-namespace"))
+                .thenReturn(true);
+
+        mockMvc.perform(get("/job/namespace-name-available")
+                        .param("name", "my-namespace")
+                        .param("appserviceId", String.valueOf(APPSERVICE_ID)))
+                .andExpect(status().isOk())
+                .andExpect(content().json("""
+                        {"available":false,"message":"Ein Namespace mit diesem Namen existiert im Zielcluster bereits oder ist bereits vorgemerkt."}
+                        """));
     }
 
     @Test
@@ -340,7 +369,8 @@ class JobControllerWebTest {
                         .content(VALID_OPENSHIFT_NAMESPACE_ORDER))
                 .andExpect(status().isOk());
 
-        verify(jobService).openshiftNamespaceOrder(any(), eq("OPENSHIFT_NAMESPACE_ORDER"));
+        verify(jobService).openshiftNamespaceOrder(any(), eq("OPENSHIFT_NAMESPACE_ORDER"),
+                any(Appservice.class), any(KubernetesCluster.class));
     }
 
     @Test
@@ -355,7 +385,8 @@ class JobControllerWebTest {
                                  "pvLimit":2,"podLimit":8,"logging":"no","quayOrga":""}"""))
                 .andExpect(status().isOk());
 
-        verify(jobService).openshiftNamespaceOrder(any(), eq("OPENSHIFT_NAMESPACE_ORDER"));
+        verify(jobService).openshiftNamespaceOrder(any(), eq("OPENSHIFT_NAMESPACE_ORDER"),
+                any(Appservice.class), any(KubernetesCluster.class));
     }
 
     @Test
@@ -396,6 +427,36 @@ class JobControllerWebTest {
                 .andExpect(status().isForbidden());
 
         verifyNoInteractions(jobService);
+    }
+
+    @Test
+    void openshiftNamespaceOrder_activeName_isRejectedBeforeQueueing() throws Exception {
+        stubOpenshiftNamespaceOrderAppserviceChecksPass();
+        when(jobRepository.existsActiveNamespaceCreation("OPENSHIFT_NAMESPACE_ORDER", "my-namespace", 4007L))
+                .thenReturn(true);
+
+        mockMvc.perform(post("/job/create/OPENSHIFT_NAMESPACE_ORDER").param("serverId", "-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(VALID_OPENSHIFT_NAMESPACE_ORDER))
+                .andExpect(status().isBadRequest());
+
+        verify(jobService, never()).openshiftNamespaceOrder(any(), anyString(), any(Appservice.class),
+                any(KubernetesCluster.class));
+    }
+
+    @Test
+    void openshiftNamespaceOrder_existingOrPendingName_isRejectedBeforeQueueing() throws Exception {
+        stubOpenshiftNamespaceOrderAppserviceChecksPass();
+        when(kubernetesNamespaceRepository.existsByCluster_IdAndNameIgnoreCase(4007L, "my-namespace"))
+                .thenReturn(true);
+
+        mockMvc.perform(post("/job/create/OPENSHIFT_NAMESPACE_ORDER").param("serverId", "-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(VALID_OPENSHIFT_NAMESPACE_ORDER))
+                .andExpect(status().isBadRequest());
+
+        verify(jobService, never()).openshiftNamespaceOrder(any(), anyString(), any(Appservice.class),
+                any(KubernetesCluster.class));
     }
 
     @Test
@@ -613,8 +674,43 @@ class JobControllerWebTest {
     private void stubPaketshopAppservice(final boolean canEdit) {
         final Appservice appservice = new Appservice();
         appservice.setId(APPSERVICE_ID);
+        appservice.setEnvironment(EnvironmentType.C);
         when(appserviceService.getAppservice(APPSERVICE_ID)).thenReturn(appservice);
         when(appserviceService.canUserEditAppservice(APPSERVICE_ID)).thenReturn(canEdit);
+    }
+
+    @Test
+    void repositoryNameAvailability_existingOrPendingRepositoryIsUnavailable() throws Exception {
+        stubPaketshopAppservice(true);
+        when(repositoryService.existsByName("my-repo-test")).thenReturn(false);
+        when(jobRepository.existsActiveResourceCreation(
+                List.of("PAKETSHOP_REPO_CREATE", "PAKETSHOP_REPO_COPY"), "my-repo-test")).thenReturn(true);
+
+        mockMvc.perform(get("/job/repository-name-available")
+                        .param("name", "my-repo-test")
+                        .param("appserviceId", String.valueOf(APPSERVICE_ID)))
+                .andExpect(status().isOk())
+                .andExpect(content().json("""
+                        {"available":false,"message":"Ein Repository mit diesem Namen existiert bereits oder ist bereits vorgemerkt."}
+                        """));
+    }
+
+    @Test
+    void repositoryNameAvailability_testSuffixOnProductionServiceIsUnavailable() throws Exception {
+        final Appservice appservice = new Appservice();
+        appservice.setId(APPSERVICE_ID);
+        appservice.setEnvironment(EnvironmentType.P);
+        when(appserviceService.getAppservice(APPSERVICE_ID)).thenReturn(appservice);
+        when(appserviceService.canUserEditAppservice(APPSERVICE_ID)).thenReturn(true);
+
+        mockMvc.perform(get("/job/repository-name-available")
+                        .param("name", "my-repo-test")
+                        .param("appserviceId", String.valueOf(APPSERVICE_ID)))
+                .andExpect(status().isOk())
+                .andExpect(content().json("""
+                        {"available":false,"message":"Repository-Namen mit '-test' sind nur für Anwendungsservices der Umgebung C oder K erlaubt."}
+                        """));
+        verifyNoInteractions(jobService);
     }
 
     private void stubPaketshopRepository(final boolean locked, final int appserviceCount, final boolean canEdit) {
@@ -738,6 +834,19 @@ class JobControllerWebTest {
     }
 
     @Test
+    void paketshopRepoCreate_activeName_isRejectedBeforeQueueing() throws Exception {
+        stubPaketshopAppservice(true);
+        when(jobRepository.existsActiveResourceCreation(
+                List.of("PAKETSHOP_REPO_CREATE", "PAKETSHOP_REPO_COPY"), "my-repo-test")).thenReturn(true);
+
+        performPaketshop("PAKETSHOP_REPO_CREATE", "{\"appserviceId\":2002,\"name\":\"my-repo-test\"}",
+                status().isBadRequest());
+
+        verify(jobService, never()).paketshopRepoCreate(anyString(), anyString(), anyLong(),
+                any(), any(), any(), any(), any(), anyBoolean());
+    }
+
+    @Test
     void paketshopRepoCreate_nonHttpUpstreamUrl_isRejected() throws Exception {
         stubPaketshopAppservice(true);
 
@@ -784,6 +893,18 @@ class JobControllerWebTest {
         performPaketshop("PAKETSHOP_REPO_COPY", "{\"name\":\"my-copy-prod\",\"copy-from\":\"my-repo-test\"}", status().isForbidden());
 
         verifyNoInteractions(jobService);
+    }
+
+    @Test
+    void paketshopRepoCopy_activeTargetName_isRejectedBeforeQueueing() throws Exception {
+        stubPaketshopRepository(RepositoryLockStatus.OPEN, 1, true, EnvironmentType.P);
+        when(jobRepository.existsActiveResourceCreation(
+                List.of("PAKETSHOP_REPO_CREATE", "PAKETSHOP_REPO_COPY"), "my-copy-prod")).thenReturn(true);
+
+        performPaketshop("PAKETSHOP_REPO_COPY",
+                "{\"name\":\"my-copy-prod\",\"copy-from\":\"my-repo-test\"}", status().isBadRequest());
+
+        verify(jobService, never()).paketshopRepoCopy(anyString(), anyString(), any(Repository.class));
     }
 
     @Test
@@ -1373,6 +1494,30 @@ class JobControllerWebTest {
 
         verify(jobService).loadbalancerF5(any(), eq("LOADBALANCER_F5"));
         verify(appserviceService, never()).canUserEditAppservice(APPSERVICE_ID);
+        verify(jobRepository).existsActiveDnsCreation(JobController.LOADBALANCER_F5, "lb-test.srv.muenchen.de");
+    }
+
+    @Test
+    void loadbalancerF5_activeDnsName_isRejectedBeforeQueueing() throws Exception {
+        Appservice appservice = new Appservice();
+        appservice.setId(APPSERVICE_ID);
+        when(appserviceService.getAppservice(APPSERVICE_ID)).thenReturn(appservice);
+        when(serverService.findServersByIpAddress("10.165.27.42")).thenReturn(List.of(server()));
+        when(serverService.canUserEditServer(SERVER_ID)).thenReturn(true);
+        when(jobRepository.existsActiveDnsCreation(JobController.LOADBALANCER_F5, "lb-test.srv.muenchen.de"))
+                .thenReturn(true);
+
+        mockMvc.perform(post("/job/create/LOADBALANCER_F5").param("serverId", String.valueOf(SERVER_ID))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"appservice":{"id":2002},"dns":"lb-test.srv.muenchen.de",
+                                 "listener":[{"port":443,"listener_type":"tcp","serverside_tls":true}],
+                                 "server_pools":[{"loadbalancing_mode":"round-robin",
+                                   "monitors":[{"type":"https","path":"/health","method":"GET"}],
+                                   "member":[{"ip":"10.165.27.42","name":"member1","ports":[443]}]}]}"""))
+                .andExpect(status().isBadRequest());
+
+        verify(jobService, never()).loadbalancerF5(any(), eq(JobController.LOADBALANCER_F5));
     }
 
     private static Server server() {

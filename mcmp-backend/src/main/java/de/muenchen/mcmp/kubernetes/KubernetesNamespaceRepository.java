@@ -14,6 +14,8 @@ import java.util.Optional;
 @Repository
 public interface KubernetesNamespaceRepository extends JpaRepository<KubernetesNamespace, Long> {
 
+    boolean existsByCluster_IdAndNameIgnoreCase(Long clusterId, String name);
+
     @Query("SELECT CASE WHEN EXISTS (" +
             "SELECT 1 FROM KubernetesNamespace n WHERE n.id = :id AND SIZE(n.appservices) = 1" +
             ") AND (:isAdmin = TRUE OR EXISTS (" +

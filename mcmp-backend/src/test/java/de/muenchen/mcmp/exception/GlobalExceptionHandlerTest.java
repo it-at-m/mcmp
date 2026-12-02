@@ -5,6 +5,7 @@ import ch.qos.logback.classic.Logger;
 import de.muenchen.mcmp.clients.greenit.GreenITResponseDTO;
 import de.muenchen.mcmp.errorlog.ErrorLogReference;
 import de.muenchen.mcmp.errorlog.ErrorLogService;
+import de.muenchen.mcmp.infoblox.InvalidInputException;
 import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -67,6 +68,16 @@ class GlobalExceptionHandlerTest {
 
         assertTrue(body.startsWith("CPU must be between 1 and 8."));
         assertTrue(body.contains(ErrorLogReference.format(1L)));
+    }
+
+    @Test
+    void infobloxInvalidInput_maps400WithMessageAndNoErrorReference() {
+        String message = "Der DNS-Eintrag ist bereits durch einen aktiven Auftrag reserviert.";
+
+        String body = handler.handleInfobloxInvalidInputException(new InvalidInputException(message));
+
+        assertEquals(message, body);
+        verify(errorLogService, never()).logError(any(), any(), any(), any(), any(), any());
     }
 
     @Test

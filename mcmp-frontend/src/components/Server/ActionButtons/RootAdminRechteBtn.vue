@@ -243,6 +243,8 @@ function tryValidation() {
 
 function onBtnClick() {
   if (props.showConfirmDialog) {
+    isOtherUser.value = false;
+    validated.value = true;
     dialog.value = true;
     registerOpenDialog?.();
   } else {

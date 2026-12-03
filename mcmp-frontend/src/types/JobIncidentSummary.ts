@@ -5,4 +5,6 @@ export default interface JobIncidentSummary {
   incidentLink: string;
   success: boolean;
   closeNotes: string;
+  awxJobId: number | null;
+  awxJobLink: string | null;
 }

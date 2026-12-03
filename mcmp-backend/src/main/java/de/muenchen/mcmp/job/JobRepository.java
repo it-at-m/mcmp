@@ -513,7 +513,20 @@ public interface JobRepository extends JpaRepository<Job, Long> {
                     """, nativeQuery = true)
     List<AwxNodeHierarchy> findAwxNodesByAwxJobId(@Param("awxJobId") Long awxJobId);
 
-    @Query(value = "SELECT j.status as status, j.sourceType as sourceType, j.incidentNumber as incidentNumber, j.incidentLink as incidentLink, j.success as success, j.closeNotes as closeNotes " +
-            "FROM JobIncident j WHERE j.jobId = :jobId ORDER BY j.id DESC")
+    @Query(value = """
+                SELECT
+                    UPPER(ji.status::text)      AS status,
+                    UPPER(ji.source_type::text) AS sourceType,
+                    ji.incident_number          AS incidentNumber,
+                    ji.incident_link            AS incidentLink,
+                    ji.success                  AS success,
+                    ji.close_notes              AS closeNotes,
+                    aj.awx_job_id               AS awxJobId,
+                    aj.awx_job_link             AS awxJobLink
+                FROM cmp.job_incident ji
+                LEFT JOIN cmp.awx_job aj ON aj.id = ji.awx_job_id
+                WHERE ji.job_id = :jobId
+                ORDER BY ji.id DESC
+                """, nativeQuery = true)
     List<JobIncidentSummary> findIncidentSummariesByJobId(@Param("jobId") Long jobId);
 }

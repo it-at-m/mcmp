@@ -10,4 +10,6 @@ public interface JobIncidentSummary {
     String getIncidentLink();
     Boolean getSuccess();
     String getCloseNotes();
+    Long getAwxJobId();
+    String getAwxJobLink();
 }

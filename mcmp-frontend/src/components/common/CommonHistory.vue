@@ -142,7 +142,7 @@
                       <span class="detail-label">Incidents:</span>
                       <div class="detail-value">
                         <v-data-table
-                          :headers="incidentHeaders"
+                          :headers="getIncidentHeaders(item.id)"
                           :items="jobIncidents[item.id]"
                           :loading="incidentsLoading[item.id]"
                           density="compact"
@@ -175,6 +175,20 @@
                               "
                               :color="incident.success ? 'success' : 'error'"
                             />
+                          </template>
+                          <template #item.awxJobId="{ item: incident }">
+                            <a
+                              v-if="incident.awxJobLink"
+                              :href="incident.awxJobLink"
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            >
+                              {{ incident.awxJobId ?? "AWX Job" }}
+                            </a>
+                            <span v-else-if="incident.awxJobId != null">
+                              {{ incident.awxJobId }}
+                            </span>
+                            <span v-else>–</span>
                           </template>
                         </v-data-table>
                       </div>
@@ -1102,15 +1116,47 @@ const nodeHeaders = [
 ] as const;
 
 const incidentHeaders = [
-  { title: "Incident Nummer", key: "incidentNumber" },
-  { title: "Quelle", key: "sourceType" },
-  { title: "Status", key: "status" },
-  { title: "Erfolgreich", key: "success" },
-  { title: "Abschlussnotiz", key: "closeNotes" },
-] as const;
+  { title: "Nummer", key: "incidentNumber", width: "10%" },
+  { title: "Quelle", key: "sourceType", width: "10%" },
+  { title: "Status", key: "status", width: "10%" },
+  { title: "Erfolgreich", key: "success", width: "10%" },
+  {
+    title: "Abschlussnotiz",
+    key: "closeNotes",
+    width: "100%",
+    minWidth: "200px",
+  },
+];
+
+const awxJobColumnHeader = {
+  title: "AWX-Job",
+  key: "awxJobId",
+  sortable: false,
+  width: "10%",
+};
 
 const jobIncidents = ref<Record<number, JobIncidentSummary[]>>({});
 const incidentsLoading = ref<Record<number, boolean>>({});
+
+function hasAwxJobInfo(jobId: number): boolean {
+  return (jobIncidents.value[jobId] ?? []).some(
+    (incident: JobIncidentSummary) =>
+      incident.awxJobId != null || !!incident.awxJobLink
+  );
+}
+
+function getIncidentHeaders(jobId: number) {
+  if (!hasAwxJobInfo(jobId)) return incidentHeaders;
+  const sourceIndex = incidentHeaders.findIndex(
+    (header) => header.key === "sourceType"
+  );
+  const insertAt = sourceIndex < 0 ? incidentHeaders.length : sourceIndex + 1;
+  return [
+    ...incidentHeaders.slice(0, insertAt),
+    awxJobColumnHeader,
+    ...incidentHeaders.slice(insertAt),
+  ];
+}
 
 const sortBy = ref<string>("id");
 const sortDesc = ref<boolean>(true);

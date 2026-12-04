@@ -451,6 +451,9 @@ public interface JobRepository extends JpaRepository<Job, Long> {
                                         @Param("repositoryId") Long repositoryId,
                                         @Param("searchText") String searchText);
 
+    @Query(value = "SELECT COUNT(*) FROM cmp.job j WHERE j.appservice_id = :appserviceId AND j.id > :jobId", nativeQuery = true)
+    long countJobsBeforeAppserviceJob(@Param("appserviceId") Long appserviceId, @Param("jobId") Long jobId);
+
     @Query(value = "SELECT DISTINCT j.action_identifier FROM cmp.job j ORDER BY j.action_identifier ASC", nativeQuery = true)
     List<String> findAllActionIdentifiers();
 

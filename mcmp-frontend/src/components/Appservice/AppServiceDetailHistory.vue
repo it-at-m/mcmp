@@ -6,6 +6,8 @@
     :headers="headers"
     :page="page"
     :items-per-page="itemsPerPage"
+    :job-id-to-expand="jobIdToExpand"
+    :link-jobs-to-appservice="true"
     :server-side="true"
     :total-items="history?.page.totalElements || 0"
     title="Aufgaben"
@@ -104,6 +106,7 @@ defineProps<{
   loading: boolean;
   page: number;
   itemsPerPage: number;
+  jobIdToExpand: number | null;
 }>();
 
 export interface HistoryFilters {

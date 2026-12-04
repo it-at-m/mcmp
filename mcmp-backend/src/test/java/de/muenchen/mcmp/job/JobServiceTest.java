@@ -54,6 +54,17 @@ import static org.mockito.Mockito.when;
 public class JobServiceTest {
 
     @Test
+    public void testGetAppserviceJobPage() {
+        JobRepository jobRepository = mock(JobRepository.class);
+        JobService jobService = new JobService(
+                jobRepository, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null
+        );
+        when(jobRepository.countJobsBeforeAppserviceJob(12L, 34L)).thenReturn(21L);
+
+        assertEquals(3, jobService.getAppserviceJobPage(12L, 34L, 10));
+    }
+
+    @Test
     public void testMergeJsonStrings() throws JacksonException {
         ObjectMapper objectMapper = new ObjectMapper();
         JobService jobService = new JobService(

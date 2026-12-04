@@ -12,6 +12,7 @@
       :is="serverSide ? VDataTableServer : VDataTable"
       v-model:expanded="expanded"
       :headers="headers"
+      :item-value="getHistoryItemKey"
       :items="formattedHistory"
       :items-per-page="itemsPerPage"
       :page="page"
@@ -283,8 +284,8 @@
                 <common-card
                   v-if="item.awxJobEnabled"
                   title="AWX"
-                  :is-default-expanded="false"
                   top-margin="0"
+                  :is-default-expanded="false"
                 >
                   <template #prepend-title>
                     <job-status-icon
@@ -1031,8 +1032,17 @@
         </v-tooltip>
       </template>
       <template #item.id="{ item }">
-        <div style="display: flex; align-items: center">
-          {{ item.id }}
+        <div
+          style="display: flex; align-items: center"
+          class="links"
+        >
+          <a
+            v-if="linkJobsToAppservice && item.appServiceId"
+            :href="appserviceJobHref(item.appServiceId, item.id)"
+            @click.stop
+            >{{ item.id }}</a
+          >
+          <span v-else>{{ item.id }}</span>
           <v-tooltip
             :text="item.awxTemplateType === 'workflow' ? 'Workflow' : 'Job'"
           >
@@ -1073,6 +1083,7 @@ import {
   mdiRefresh,
 } from "@mdi/js";
 import { computed, ref, watch } from "vue";
+import { useRouter } from "vue-router";
 import { VDataTable, VDataTableServer } from "vuetify/components";
 
 import jobService from "@/api/jobService";
@@ -1099,6 +1110,8 @@ const props = withDefaults(
     title?: string;
     showRefresh?: boolean;
     refreshIcon?: string;
+    jobIdToExpand?: number | null;
+    linkJobsToAppservice?: boolean;
   }>(),
   {
     serverSide: false,
@@ -1107,6 +1120,8 @@ const props = withDefaults(
     showRefresh: false,
     refreshIcon: mdiRefresh,
     title: undefined,
+    jobIdToExpand: null,
+    linkJobsToAppservice: false,
   }
 );
 
@@ -1120,6 +1135,31 @@ const emit = defineEmits<{
 
 const expanded = ref<string[]>([]);
 const expandedNodes = ref<Record<number, string[]>>({});
+const router = useRouter();
+
+function getHistoryItemKey(item: Pick<JobList, "id">) {
+  return String(item.id);
+}
+
+watch(
+  () => [props.jobIdToExpand, props.history] as const,
+  ([jobId, history]) => {
+    if (jobId === null) return;
+    if (!history.some((job) => job.id === jobId)) {
+      expanded.value = [];
+      return;
+    }
+    expanded.value = [String(jobId)];
+  },
+  { immediate: true }
+);
+
+function appserviceJobHref(appserviceId: number, jobId: number) {
+  return router.resolve({
+    path: `/appservice/${appserviceId}`,
+    query: { tab: "History", jobId: String(jobId) },
+  }).href;
+}
 
 const formattedHistory = computed(() =>
   props.history.map((job) => ({
@@ -1225,16 +1265,20 @@ function loadAwxJobs(jobId: number) {
     });
 }
 
-watch(expanded, (newExpanded) => {
-  newExpanded.forEach((id) => {
-    const numericId = typeof id === "number" ? id : parseInt(id, 10);
-    loadAwxJobs(numericId);
+watch(
+  expanded,
+  (newExpanded) => {
+    newExpanded.forEach((id) => {
+      const numericId = typeof id === "number" ? id : parseInt(id, 10);
+      loadAwxJobs(numericId);
 
-    if (!jobIncidents.value[numericId]) {
-      loadIncidents(numericId);
-    }
-  });
-});
+      if (!jobIncidents.value[numericId]) {
+        loadIncidents(numericId);
+      }
+    });
+  },
+  { immediate: true }
+);
 
 async function loadIncidents(jobId: number) {
   const loadingRef = ref(false);

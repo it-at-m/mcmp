@@ -1,5 +1,5 @@
-import type JobIncidentSummary from "@/types/JobIncidentSummary";
 import type JobAwxDetails from "@/types/JobAwxDetails";
+import type JobIncidentSummary from "@/types/JobIncidentSummary";
 import type JobList from "@/types/JobList.ts";
 import type JobStatistics from "@/types/JobStatistics";
 import type { Page } from "@/types/Page";
@@ -76,7 +76,8 @@ export default {
       searchText?: string | null;
       createdFrom?: string | null;
       createdTo?: string | null;
-    } = {}
+    } = {},
+    jobId: number | null = null
   ): Promise<Page<JobList>> {
     loading.value = true;
     const params = new URLSearchParams();
@@ -91,6 +92,7 @@ export default {
     if (filters.searchText) params.append("searchText", filters.searchText);
     if (filters.createdFrom) params.append("createdFrom", filters.createdFrom);
     if (filters.createdTo) params.append("createdTo", filters.createdTo);
+    if (jobId !== null) params.append("jobId", jobId.toString());
 
     return fetch(
       `${getApiBase()}${JOB_BASE}/appservice/${appServiceId}?${params.toString()}`,
@@ -272,14 +274,11 @@ export default {
     );
   },
 
-  getAwxJobs(
-      loading: Ref<boolean>,
-      jobId: number
-  ): Promise<JobAwxDetails> {
+  getAwxJobs(loading: Ref<boolean>, jobId: number): Promise<JobAwxDetails> {
     return apiFetch<JobAwxDetails>(
-        `${getApiBase()}${JOB_BASE}/${jobId}/awx-jobs`,
-        {},
-        loading
+      `${getApiBase()}${JOB_BASE}/${jobId}/awx-jobs`,
+      {},
+      loading
     );
   },
 

@@ -137,6 +137,7 @@
                   :loading="loadingHistory"
                   :page="currentPage"
                   :items-per-page="currentItemsPerPage"
+                  :job-id-to-expand="historyJobId"
                   @refresh-jobs="fetchHistory"
                   @update:page="handlePageUpdate($event)"
                   @update:items-per-page="handleItemsPerPageUpdate($event)"
@@ -171,7 +172,7 @@ import {
   mdiPencil,
   mdiPlus,
 } from "@mdi/js";
-import { onUnmounted, provide, ref, watch } from "vue";
+import { computed, onUnmounted, provide, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
 import appserviceService from "@/api/appserviceService";
@@ -221,7 +222,7 @@ provide("unregisterOpenDialog", () => {
   hasOpenDialog.value = false;
 });
 
-const { allCardsExpanded, toggleAllCards } =
+const { allCardsExpanded, toggleAllCards, setCardExpanded } =
   useCollapsibleCards(tabAppservices);
 useTabQuerySync(tabAppservices);
 useTabQuerySync(appserviceSearch, "search");
@@ -259,6 +260,12 @@ const appserviceShopLinks = [
 
 const route = useRoute();
 const router = useRouter();
+const historyJobId = computed(() => {
+  const queryJobId = route.query.jobId;
+  if (typeof queryJobId !== "string") return null;
+  const jobId = Number(queryJobId);
+  return Number.isSafeInteger(jobId) && jobId > 0 ? jobId : null;
+});
 
 const leftPanelWidth = ref(400);
 const isResizing = ref(false);
@@ -266,15 +273,18 @@ const minWidthPercent = 0.07;
 const maxWidthPercent = 0.35;
 
 function onAppserviceSelected(rows: AppserviceListItem[]) {
+  const query = { ...route.query };
+  delete query.jobId;
+
   const id = rows[0]?.id;
   if (!id) {
-    void router.push({ path: "/appservice", query: route.query });
+    void router.push({ path: "/appservice", query });
     return;
   }
 
   const targetPath = `/appservice/${id}`;
   if (route.path !== targetPath) {
-    void router.push({ path: targetPath, query: route.query });
+    void router.push({ path: targetPath, query });
   }
 }
 
@@ -347,9 +357,16 @@ function fetchHistory(silent = false) {
         currentItemsPerPage.value,
         currentSortBy.value,
         currentSortDesc.value,
-        historyFilters.value
+        historyFilters.value,
+        historyJobId.value
       )
       .then((res) => {
+        if (
+          historyJobId.value !== null &&
+          res.content.some((job) => job.id === historyJobId.value)
+        ) {
+          currentPage.value = res.page.number + 1;
+        }
         history.value = res;
       });
   } else {
@@ -452,6 +469,22 @@ watch(
   },
   { immediate: true }
 );
+
+watch(historyJobId, () => {
+  currentPage.value = 1;
+  if (selectedAppservice.value?.id && tabAppservices.value === "History") {
+    void fetchHistory();
+  }
+});
+
+watch(history, (historyPage) => {
+  const linkedJob = historyPage?.content.find(
+    (job) => job.id === historyJobId.value
+  );
+  if (linkedJob?.awxJobEnabled) {
+    setCardExpanded(`${tabAppservices.value}::AWX`, true);
+  }
+});
 
 watch(tabAppservices, (newTab) => {
   if (selectedAppservice.value?.id && newTab === "History") {

@@ -67,5 +67,5 @@ export function useCollapsibleCards(tab: Ref<string>) {
     }
   }
 
-  return { allCardsExpanded, toggleAllCards };
+  return { allCardsExpanded, toggleAllCards, setCardExpanded };
 }

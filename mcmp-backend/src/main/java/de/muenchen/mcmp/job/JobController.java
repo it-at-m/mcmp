@@ -236,6 +236,7 @@ public class JobController {
             @RequestParam(value = "itemsPerPage", defaultValue = "10") int itemsPerPage,
             @RequestParam(value = "sortBy", required = false) final String sortBy,
             @RequestParam(value = "sortDesc", defaultValue = "false") final boolean sortDesc,
+            @RequestParam(value = "jobId", required = false) final Long jobId,
             @RequestParam(value = "searchText", required = false) final String searchText,
             @RequestParam(value = "createdFrom", required = false) final String createdFrom,
             @RequestParam(value = "createdTo", required = false) final String createdTo,
@@ -249,6 +250,13 @@ public class JobController {
         }
         final Instant createdFromInstant = createdFrom != null && !createdFrom.isBlank() ? Instant.parse(createdFrom) : null;
         final Instant createdToInstant = createdTo != null && !createdTo.isBlank() ? Instant.parse(createdTo) : null;
+        if (jobId != null
+                && (sortBy == null || sortBy.isBlank())
+                && (searchText == null || searchText.isBlank())
+                && createdFromInstant == null
+                && createdToInstant == null) {
+            page = jobService.getAppserviceJobPage(appserviceId, jobId, itemsPerPage);
+        }
         return jobService.findAllJobsByRole(page, itemsPerPage, sortBy, sortDesc, null, null, createdFromInstant, createdToInstant,
                 null, null, null, null, appserviceId, null, null, null, null, null, null, null, null, searchText);
     }

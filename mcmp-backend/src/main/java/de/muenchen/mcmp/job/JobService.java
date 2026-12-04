@@ -161,6 +161,11 @@ public class JobService {
         return jobRepository.findAllStatusIdentifiers();
     }
 
+    public int getAppserviceJobPage(final Long appserviceId, final Long jobId, final int itemsPerPage) {
+        final long jobsBefore = jobRepository.countJobsBeforeAppserviceJob(appserviceId, jobId);
+        return (int) (jobsBefore / itemsPerPage) + 1;
+    }
+
     public Page<? extends JobListBasic> findAllJobsByRole(final int page, final int itemsPerPage, final String sortBy, final boolean sortDesc, final Long jobId, final Long awxJobId, final Instant createdFrom, final Instant createdTo, final Instant changeStartFrom, final Instant changeStartTo, final Long userId, final Long serverId, final Long appserviceId, final List<String> actionIdentifier, final String statusIdentifier, final String awxVariables) {
         return findAllJobsByRole(page, itemsPerPage, sortBy, sortDesc, jobId, awxJobId, createdFrom, createdTo, changeStartFrom, changeStartTo, userId, serverId, appserviceId, null, null, null, null, null, actionIdentifier, statusIdentifier, awxVariables, null);
     }

@@ -46,6 +46,8 @@ public interface JobListBasic {
 
     String getChangeStatus();
 
+    String getChangeCloseStatus();
+
     Instant getCreatedAt();
 
     String getDescription();

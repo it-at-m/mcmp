@@ -1,5 +1,9 @@
 import type { TaggingAction } from "@/types/TaggingAction";
 
+
+
+
+
 export default class JobList {
   constructor(
     public appServiceId: number,
@@ -22,6 +26,7 @@ export default class JobList {
     public changeRequired: boolean,
     public changeStartDate: string, // ISO string for Instant
     public changeStatus: string,
+    public changeCloseStatus: string,
     public createdAt: string, // ISO string for Instant
     public description: string,
     public hostname: string,

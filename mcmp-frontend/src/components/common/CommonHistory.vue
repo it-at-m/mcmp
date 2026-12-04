@@ -94,8 +94,23 @@
                     </div>
                     <div class="detail-row">
                       <span class="detail-label">Status:</span>
+                      <div class="detail-value d-flex flex-row align-center">
+                        <job-status-icon :status="item.status" />
+                        <span class="ml-2">{{
+                          getOverallStatusLabel(item.status)
+                        }}</span>
+                      </div>
+                    </div>
+                    <div
+                      v-if="item.changeRequired"
+                      class="detail-row"
+                    >
+                      <span class="detail-label">Change:</span>
                       <div class="detail-value">
-                        <workflow-status :job="item" />
+                        <workflow-status
+                          :job="item"
+                          hide-overall
+                        />
                       </div>
                     </div>
                     <div class="detail-row">
@@ -221,9 +236,16 @@
                     </div>
                     <div class="detail-row">
                       <span class="detail-label">ServiceNow Status:</span>
-                      <span class="detail-value"
-                        ><job-status-icon :status="item.changeStatus"
-                      /></span>
+                      <div class="detail-value d-flex flex-row align-center">
+                        <job-status-icon :status="item.changeStatus" />
+                        <span class="ml-2">{{
+                          getChangeState(
+                            item.changeStatus,
+                            item.status,
+                            item.changeCloseStatus
+                          ).title
+                        }}</span>
+                      </div>
                     </div>
                     <div class="detail-row">
                       <span class="detail-label">Change:</span>
@@ -989,10 +1011,19 @@
       </template>
       <!-- eslint-disable-next-line vue/valid-v-slot -->
       <template #item.status="{ item }">
-        <workflow-status
-          :job="item"
-          hide-labels
-        />
+        <v-tooltip
+          location="top"
+          :text="getOverallStatusLabel(item.status)"
+        >
+          <template #activator="{ props: activatorProps }">
+            <div v-bind="activatorProps">
+              <job-status-icon
+                :status="item.status"
+                hide-tooltip
+              />
+            </div>
+          </template>
+        </v-tooltip>
       </template>
       <template #item.id="{ item }">
         <div style="display: flex; align-items: center">
@@ -1045,7 +1076,9 @@ import IncidentStatusIcon from "@/components/common/IncidentStatusIcon.vue";
 import JobStatusIcon from "@/components/common/JobStatusIcon.vue";
 import WorkflowStatus from "@/components/common/WorkflowStatus.vue";
 import { taggingActionOptions } from "@/types/TaggingAction";
+import { getChangeState } from "@/util/changeStatus";
 import { formatDuration, formatToBerlinDateTime } from "@/util/formatter";
+import { getOverallStatusLabel } from "@/util/jobStatus";
 
 const props = withDefaults(
   defineProps<{

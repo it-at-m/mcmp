@@ -164,6 +164,12 @@ public class Job extends AbstractEntity {
     @ColumnTransformer(write = "?::change_status")
     private ChangeStatus changeStatus = ChangeStatus.NEW;
 
+    @Convert(converter = ChangeCloseStatusConverter.class)
+    @Column(name = "change_close_status", nullable = false)
+    @ColumnTransformer(write = "?::change_close_status")
+    private ChangeCloseStatus changeCloseStatus = ChangeCloseStatus.NOT_CLOSED;
+
+
     @ColumnDefault("true")
     @Column(name = "awx_job_enabled", nullable = false)
     private Boolean awxJobEnabled = true;

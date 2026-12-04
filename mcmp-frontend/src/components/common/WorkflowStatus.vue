@@ -18,6 +18,7 @@
             <job-status-icon
               v-if="overallStatus"
               :status="overallStatus"
+              :overall="true"
               hide-tooltip
             />
             <span v-else>–</span>
@@ -101,10 +102,7 @@
           :key="phase.key"
         >
           <div class="phase">
-            <v-tooltip
-              :text="phaseTooltip(phase)"
-              location="top"
-            >
+            <v-tooltip location="top">
               <template #activator="{ props: tooltipProps }">
                 <div
                   v-bind="tooltipProps"
@@ -118,6 +116,8 @@
                   <span v-else>–</span>
                 </div>
               </template>
+              <div>{{ phase.tooltip }}</div>
+              <div>Status: {{ phaseStatusLabel(phase) }}</div>
             </v-tooltip>
             <span class="phase-label">{{ phase.label }}</span>
           </div>
@@ -144,6 +144,7 @@
           <job-status-icon
             v-if="overallStatus"
             :status="overallStatus"
+            :overall="true"
             hide-tooltip
           />
           <span v-else>–</span>
@@ -283,8 +284,12 @@ const phases = computed<WorkflowPhase[]>(() => {
   return result;
 });
 
-function phaseTooltip(phase: WorkflowPhase): string {
-  return `${phase.tooltip}\nStatus: ${phase.status ?? "noch kein Status"}`;
+function phaseStatusLabel(phase: WorkflowPhase): string {
+  // Deutsch, analog zum Gesamtstatus: bekannte Werte werden uebersetzt,
+  // unbekannte als "Unbekannt" statt als technischer snake_case-Wert.
+  return phase.status
+    ? getOverallStatusLabel(phase.status)
+    : "noch kein Status";
 }
 </script>
 

@@ -76,6 +76,7 @@
                   <template #prepend-title>
                     <job-status-icon
                       :status="item.status"
+                      :overall="true"
                       class="mr-2"
                     />
                   </template>
@@ -95,7 +96,10 @@
                     <div class="detail-row">
                       <span class="detail-label">Status:</span>
                       <div class="detail-value d-flex flex-row align-center">
-                        <job-status-icon :status="item.status" />
+                        <job-status-icon
+                          :status="item.status"
+                          :overall="true"
+                        />
                         <span class="ml-2">{{
                           getOverallStatusLabel(item.status)
                         }}</span>
@@ -1013,12 +1017,13 @@
       <template #item.status="{ item }">
         <v-tooltip
           location="top"
-          :text="getOverallStatusLabel(item.status)"
+          :text="getJobStatusTooltip(item.status)"
         >
           <template #activator="{ props: activatorProps }">
             <div v-bind="activatorProps">
               <job-status-icon
                 :status="item.status"
+                :overall="true"
                 hide-tooltip
               />
             </div>
@@ -1078,7 +1083,7 @@ import WorkflowStatus from "@/components/common/WorkflowStatus.vue";
 import { taggingActionOptions } from "@/types/TaggingAction";
 import { getChangeState } from "@/util/changeStatus";
 import { formatDuration, formatToBerlinDateTime } from "@/util/formatter";
-import { getOverallStatusLabel } from "@/util/jobStatus";
+import { getJobStatusTooltip, getOverallStatusLabel } from "@/util/jobStatus";
 
 const props = withDefaults(
   defineProps<{

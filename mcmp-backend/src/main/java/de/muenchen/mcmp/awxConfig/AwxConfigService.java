@@ -30,6 +30,9 @@ public class AwxConfigService {
                 .apiPassword(awxConfig.getApiPassword())
                 .apiEndpoint(awxConfig.getApiEndpoint())
                 .enabled(awxConfig.getEnabled())
+                .maxJobsPerMinute(awxConfig.getMaxJobsPerMinute())
+                .capacityGreedinessPct(awxConfig.getCapacityGreedinessPct())
+                .syntheticPerJobCapacity(awxConfig.getSyntheticPerJobCapacity())
                 .build();
     }
 
@@ -42,7 +45,10 @@ public class AwxConfigService {
                 awxConfigDTO.apiPassword(),
                 encryptionProperties.getPassphrase(),
                 awxConfigDTO.apiEndpoint(),
-                awxConfigDTO.enabled()
+                awxConfigDTO.enabled(),
+                awxConfigDTO.maxJobsPerMinute() != null ? awxConfigDTO.maxJobsPerMinute() : 20,
+                awxConfigDTO.capacityGreedinessPct() != null ? awxConfigDTO.capacityGreedinessPct() : 80,
+                awxConfigDTO.syntheticPerJobCapacity() != null ? awxConfigDTO.syntheticPerJobCapacity() : 10
         );
     }
 
@@ -59,11 +65,15 @@ public class AwxConfigService {
         updatedAwxConfig.setId(awxConfigToUpdate.getId());
         updatedAwxConfig.setApiPasswordEncrypted(awxConfigToUpdate.getApiPasswordEncrypted());
 
-        // Can be disabled for maintenance
-//        if (awxConfigToUpdate.isEnabled() && actionRepository.findByAwxConfig_Id(awxConfigToUpdate.getId()).length != 0){
-//            updatedAwxConfig.setEnabled(awxConfigToUpdate.isEnabled());
-//            throw new IllegalArgumentException("Can not be disabled because it is linked to an action.");
-//        }
+        if (updatedAwxConfig.getMaxJobsPerMinute() == null) {
+            updatedAwxConfig.setMaxJobsPerMinute(awxConfigToUpdate.getMaxJobsPerMinute());
+        }
+        if (updatedAwxConfig.getCapacityGreedinessPct() == null) {
+            updatedAwxConfig.setCapacityGreedinessPct(awxConfigToUpdate.getCapacityGreedinessPct());
+        }
+        if (updatedAwxConfig.getSyntheticPerJobCapacity() == null) {
+            updatedAwxConfig.setSyntheticPerJobCapacity(awxConfigToUpdate.getSyntheticPerJobCapacity());
+        }
 
         awxConfigRepository.save(updatedAwxConfig);
     }

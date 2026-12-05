@@ -33,7 +33,8 @@ public class SnowConfigService {
                 snowConfigDTO.apiEndpoint(),
                 snowConfigDTO.enabled(),
                 snowConfigDTO.proxy(),
-                snowConfigDTO.useProxy()
+                snowConfigDTO.useProxy(),
+                snowConfigDTO.maxJobsPerMinute() != null ? snowConfigDTO.maxJobsPerMinute() : 20
         );
     }
 
@@ -53,11 +54,9 @@ public class SnowConfigService {
         snowConfigToUpdate.setApiClientAuthUrl(updatedSnowConfig.getApiClientAuthUrl());
         snowConfigToUpdate.setApiClientId(updatedSnowConfig.getApiClientId());
         snowConfigToUpdate.setUseProxy(updatedSnowConfig.isUseProxy());
-
-        if (!snowConfigToUpdate.isEnabled() && actionRepository.findBySnowConfig_Id(snowConfigToUpdate.getId()).length != 0){
-            snowConfigToUpdate.setEnabled(true);
-            throw new IllegalArgumentException("Can not be disabled because it is linked to an action.");
-        }
+        snowConfigToUpdate.setMaxJobsPerMinute(updatedSnowConfig.getMaxJobsPerMinute() != null
+                ? updatedSnowConfig.getMaxJobsPerMinute()
+                : snowConfigToUpdate.getMaxJobsPerMinute());
 
         snowConfigRepository.save(snowConfigToUpdate);
     }

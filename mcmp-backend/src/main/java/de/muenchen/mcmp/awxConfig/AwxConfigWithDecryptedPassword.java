@@ -12,4 +12,10 @@ public interface AwxConfigWithDecryptedPassword {
     String getApiEndpoint();
 
     boolean getEnabled();
+
+    Integer getMaxJobsPerMinute();
+
+    Integer getCapacityGreedinessPct();
+
+    Integer getSyntheticPerJobCapacity();
 }

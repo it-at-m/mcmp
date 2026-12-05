@@ -75,6 +75,53 @@
           />
         </template>
 
+        <template v-if="toEditCopy?.type == 'awx'">
+          <strong>Max. Jobs pro Minute</strong>
+          <v-text-field
+            v-model.number="toEditCopy.maxJobsPerMinute"
+            type="number"
+            min="1"
+            max="1000"
+            :rules="[
+              integerRangeRule(
+                1,
+                1000,
+                'Die Anzahl muss zwischen 1 und 1000 liegen.'
+              ),
+            ]"
+          />
+
+          <strong>Capacity Greediness (%)</strong>
+          <v-text-field
+            v-model.number="toEditCopy.capacityGreedinessPct"
+            type="number"
+            min="1"
+            max="100"
+            :rules="[
+              integerRangeRule(
+                1,
+                100,
+                'Der Wert muss zwischen 1 und 100 liegen.'
+              ),
+            ]"
+          />
+
+          <strong>Synthetic per Job Capacity</strong>
+          <v-text-field
+            v-model.number="toEditCopy.syntheticPerJobCapacity"
+            type="number"
+            min="1"
+            max="100"
+            :rules="[
+              integerRangeRule(
+                1,
+                100,
+                'Der Wert muss zwischen 1 und 100 liegen.'
+              ),
+            ]"
+          />
+        </template>
+
         <template v-if="toEditCopy?.type == 'cloud'">
           <strong>AWX Inventory ID</strong>
           <v-text-field
@@ -121,6 +168,21 @@
           <v-switch
             v-model="toEditCopy.useProxy"
             :color="toEditCopy.useProxy ? '_green' : '_red'"
+          />
+
+          <strong>Max. Jobs pro Minute</strong>
+          <v-text-field
+            v-model.number="toEditCopy.maxJobsPerMinute"
+            type="number"
+            min="1"
+            max="1000"
+            :rules="[
+              integerRangeRule(
+                1,
+                1000,
+                'Die Anzahl muss zwischen 1 und 1000 liegen.'
+              ),
+            ]"
           />
         </template>
 
@@ -209,6 +271,15 @@ const emit = defineEmits<{
 const toEditCopy = ref<Config>({ ...toRaw(props.toEdit) });
 const validationRules = useRules();
 const form = ref<HTMLFormElement>();
+
+function integerRangeRule(min: number, max: number, message: string) {
+  return (value: number | string): true | string => {
+    const parsed = Number(value);
+    return Number.isInteger(parsed) && parsed >= min && parsed <= max
+      ? true
+      : message;
+  };
+}
 
 // Infoblox
 const infobloxConfigs = ref<InfobloxConfig[]>([]);

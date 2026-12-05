@@ -18,5 +18,5 @@ public interface SnowConfigWithDecryptedPassword {
 
     String getApiClientSecret();
 
-
+    Integer getMaxJobsPerMinute();
 }

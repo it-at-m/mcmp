@@ -19,6 +19,7 @@ public interface SnowConfigRepository extends JpaRepository<SnowConfig, Long> {
           enabled,
           proxy,
           use_proxy,
+          max_jobs_per_minute,
           created_at,
           updated_at
         ) VALUES (
@@ -30,6 +31,7 @@ public interface SnowConfigRepository extends JpaRepository<SnowConfig, Long> {
           :enabled,
           :proxy,
           :useProxy,
+          :maxJobsPerMinute,
           CURRENT_TIMESTAMP,
           CURRENT_TIMESTAMP
         )
@@ -43,7 +45,8 @@ public interface SnowConfigRepository extends JpaRepository<SnowConfig, Long> {
             @Param("endpoint") String endpoint,
             @Param("enabled") boolean enabled,
             @Param("proxy") String proxy,
-            @Param("useProxy") boolean useProxy
+            @Param("useProxy") boolean useProxy,
+            @Param("maxJobsPerMinute") int maxJobsPerMinute
     );
 
     @Modifying
@@ -62,10 +65,18 @@ public interface SnowConfigRepository extends JpaRepository<SnowConfig, Long> {
 
 
     @Query(value = """
-            SELECT api_description, api_endpoint, enabled, proxy, use_proxy, api_client_auth_url, api_client_id, pgp_sym_decrypt(api_client_secret_encrypted, :key) AS api_client_secret
-            FROM cmp.config_snow
-            WHERE is_default = true
-            """, nativeQuery = true)
+        SELECT api_description,
+               api_endpoint,
+               enabled,
+               proxy,
+               use_proxy,
+               api_client_auth_url,
+               api_client_id,
+               max_jobs_per_minute,
+               pgp_sym_decrypt(api_client_secret_encrypted, :key) AS api_client_secret
+        FROM cmp.config_snow
+        WHERE is_default = true
+        """, nativeQuery = true)
     SnowConfigWithDecryptedPassword findDefaultServiceNowConfig(@Param("key") String key);
 }
 

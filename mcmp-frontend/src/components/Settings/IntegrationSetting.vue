@@ -168,6 +168,7 @@ function addItem(title: string) {
       type: "snow",
       proxy: "",
       useProxy: false,
+      maxJobsPerMinute: 20,
     } as unknown as SnowConfig;
   }
   if (title == "Infoblox") {
@@ -189,6 +190,9 @@ function addItem(title: string) {
       apiEndpoint: "",
       enabled: false,
       type: "awx",
+      maxJobsPerMinute: 20,
+      capacityGreedinessPct: 80,
+      syntheticPerJobCapacity: 10,
     } as unknown as AwxConfig;
   }
   if (title == "Backup Systeme") {

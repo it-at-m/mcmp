@@ -1,5 +1,6 @@
 package de.muenchen.mcmp.snowConfig;
 
+import jakarta.validation.Valid;
 import lombok.AllArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -23,13 +24,13 @@ public class SnowConfigController {
     @PreAuthorize("hasRole('ROLE_ADMIN')")
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    public void create(@RequestBody final SnowConfigDTO snowConfigDTO){
+    public void create(@Valid @RequestBody final SnowConfigDTO snowConfigDTO){
         snowConfigService.createSnowConfigEntry(snowConfigDTO);
     }
 
     @PreAuthorize("hasRole('ROLE_ADMIN')")
     @PutMapping
-    public void update(@RequestBody final SnowConfigDTO snowConfigDTO)
+    public void update(@Valid @RequestBody final SnowConfigDTO snowConfigDTO)
     {
         snowConfigService.updateSnowConfigEntry(snowConfigDTO);
     }

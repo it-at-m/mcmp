@@ -5,4 +5,7 @@ export interface AwxConfig extends BaseIntegrationConfig {
   enabled: boolean;
   apiUsername: string;
   apiPassword?: string;
+  maxJobsPerMinute?: number;
+  capacityGreedinessPct?: number;
+  syntheticPerJobCapacity?: number;
 }

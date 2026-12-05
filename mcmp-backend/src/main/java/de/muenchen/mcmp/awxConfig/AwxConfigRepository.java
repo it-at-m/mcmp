@@ -16,6 +16,9 @@ public interface AwxConfigRepository extends JpaRepository<AwxConfig, Long> {
           api_password_encrypted,
           api_endpoint,
           enabled,
+          max_jobs_per_minute,
+          capacity_greediness_pct,
+          synthetic_per_job_capacity,
           created_at,
           updated_at
         ) VALUES (
@@ -24,6 +27,9 @@ public interface AwxConfigRepository extends JpaRepository<AwxConfig, Long> {
           pgp_sym_encrypt(:password, :key),
           :endpoint,
           :enabled,
+          :maxJobsPerMinute,
+          :capacityGreedinessPct,
+          :syntheticPerJobCapacity,
           CURRENT_TIMESTAMP,
           CURRENT_TIMESTAMP
         )
@@ -34,7 +40,10 @@ public interface AwxConfigRepository extends JpaRepository<AwxConfig, Long> {
             @Param("password") String password,
             @Param("key") String key,
             @Param("endpoint") String endpoint,
-            @Param("enabled") boolean enabled
+            @Param("enabled") boolean enabled,
+            @Param("maxJobsPerMinute") int maxJobsPerMinute,
+            @Param("capacityGreedinessPct") int capacityGreedinessPct,
+            @Param("syntheticPerJobCapacity") int syntheticPerJobCapacity
     );
 
     @Modifying
@@ -54,7 +63,11 @@ public interface AwxConfigRepository extends JpaRepository<AwxConfig, Long> {
     @Query(value = """
             SELECT id, api_description, api_username,
                    pgp_sym_decrypt(api_password_encrypted, :key) AS api_password,
-                   api_endpoint, enabled
+                   api_endpoint,
+                   enabled,
+                   max_jobs_per_minute,
+                   capacity_greediness_pct,
+                   synthetic_per_job_capacity
             FROM cmp.config_awx
             WHERE id = :id
             """, nativeQuery = true)

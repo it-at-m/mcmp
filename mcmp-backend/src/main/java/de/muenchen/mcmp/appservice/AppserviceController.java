@@ -2,7 +2,10 @@ package de.muenchen.mcmp.appservice;
 
 import lombok.AllArgsConstructor;
 import org.springframework.data.domain.Page;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
 
 @RestController
 @AllArgsConstructor
@@ -22,6 +25,13 @@ public class AppserviceController {
         return appserviceService.getVisibleAppservices(
                 offset, limit, sortOrder, search, favorites
         );
+    }
+
+    // Der organisationsweite Vergleich enthält nur aggregierte Ressourcenwerte.
+    @PreAuthorize("isAuthenticated()")
+    @GetMapping("/green-it-statistics")
+    public List<AppserviceGreenItStatisticsDTO> getGreenItStatistics() {
+        return appserviceService.getGreenItStatistics();
     }
 
     @GetMapping("/{id}")

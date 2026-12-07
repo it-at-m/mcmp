@@ -28,6 +28,10 @@ public class AppserviceService {
         return repository.findAll().stream().map(appserviceMapper::toDto).toList();
     }
 
+    public List<AppserviceGreenItStatisticsDTO> getGreenItStatistics() {
+        return repository.findGreenItStatistics(AuthUtils.getUsername()).stream().map(AppserviceGreenItStatisticsDTO::from).toList();
+    }
+
     public Appservice getAppservice(final Long id) {
         return repository.findVisibleAppserviceById(
                 AuthUtils.getUsername(),

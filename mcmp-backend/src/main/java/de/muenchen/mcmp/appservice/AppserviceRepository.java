@@ -11,6 +11,37 @@ import java.util.List;
 
 public interface AppserviceRepository extends JpaRepository<Appservice, Long> {
 
+    // Entspricht der maximal möglichen Einsparung in AppServiceDetailsGreenIT.vue.
+    // Ausgeschaltete Server werden vollständig und sonst nur kleinere Empfehlungen gezählt.
+    @Query(value = """
+        SELECT a.name AS name,
+               EXISTS (
+                   SELECT 1 FROM cmp.user_favorite_appservice ufa
+                   JOIN cmp."user" u ON u.id = ufa.user_id
+                   WHERE ufa.appservice_id = a.id AND u.username = :username
+               ) AS "favorite",
+               BOOL_AND(COALESCE(s.power_state = 'poweredOff', FALSE)) AS "onlyPoweredOff",
+               SUM(COALESCE(s.num_cpu, 0)) AS "totalCpu",
+               SUM(COALESCE(s.memory_mb, 0)) AS "totalRamMb",
+               SUM(CASE
+                   WHEN s.power_state = 'poweredOff' THEN COALESCE(s.num_cpu, 0)
+                   WHEN s.num_cpu_recommended > 0 AND s.num_cpu_recommended < s.num_cpu
+                       THEN s.num_cpu - s.num_cpu_recommended
+                   ELSE 0
+               END) AS "savedCpu",
+               SUM(CASE
+                   WHEN s.power_state = 'poweredOff' THEN COALESCE(s.memory_mb, 0)
+                   WHEN s.memory_mb_recommended > 0 AND s.memory_mb_recommended < s.memory_mb
+                       THEN s.memory_mb - s.memory_mb_recommended
+                   ELSE 0
+               END) AS "savedRamMb"
+        FROM cmp.appservice a
+        JOIN cmp.server_assignment sa ON sa.appservice_id = a.id
+        JOIN cmp.server s ON s.id = sa.server_id
+        GROUP BY a.id, a.name
+        """, nativeQuery = true)
+    List<AppserviceGreenItStatistics> findGreenItStatistics(@Param("username") String username);
+
     @Query(value = """
     SELECT
         a.id AS id,

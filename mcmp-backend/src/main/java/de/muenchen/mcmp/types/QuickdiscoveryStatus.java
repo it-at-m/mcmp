@@ -4,6 +4,7 @@ public enum QuickdiscoveryStatus {
     NEW,
     SKIPPED,
     WAITING,
+    WAITING_FOR_DATA_IMPORT,
     SUCCESSFUL,
     FAILED,
     ERROR,

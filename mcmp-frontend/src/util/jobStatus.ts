@@ -18,6 +18,7 @@ const JOB_STATUS_LABELS: Record<string, string> = {
   AWX_RUNNING: "AWX läuft",
   AWX_COMPLETED: "AWX abgeschlossen",
   WAITING_FOR_QUICKDISCOVERY: "Neues CI wird in ServiceNow angelegt",
+  WAITING_FOR_DATA_IMPORT: "Wartet auf Daten-Import",
   QUICKDISCOVERY_COMPLETED: "Neues CI in ServiceNow angelegt",
   QUICKDISCOVERY_FAILED: "Anlegen des neuen CI in ServiceNow fehlgeschlagen",
   WAITING_FOR_TAGGING: "Zuordnung zum Anwendungsservice läuft",

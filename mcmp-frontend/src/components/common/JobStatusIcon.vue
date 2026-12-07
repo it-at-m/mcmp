@@ -101,6 +101,7 @@ const icon = computed(() => {
     case "AWX_RUNNING":
       return mdiCogSync;
     case "WAITING_FOR_QUICKDISCOVERY":
+    case "WAITING_FOR_DATA_IMPORT":
     case "WAITING_FOR_TAGGING":
     case "WAITING_FOR_AWX_ENABLEMENT":
     case "WAITING_FOR_AWX_CONFIGURATION":
@@ -138,6 +139,7 @@ const color = computed(() => {
     case "WAITING_FOR_INCIDENT_RESOLUTION":
     case "WAITING_FOR_APPROVAL":
     case "WAITING_FOR_QUICKDISCOVERY":
+    case "WAITING_FOR_DATA_IMPORT":
     case "WAITING_FOR_TAGGING":
     case "WAITING_FOR_SERVICE_NOW_ENABLEMENT":
     case "WAITING_FOR_SERVICE_NOW_CONFIGURATION":
@@ -177,6 +179,7 @@ const backgroundClass = computed(() => {
     case "WAITING_FOR_INCIDENT_RESOLUTION":
     case "WAITING_FOR_APPROVAL":
     case "WAITING_FOR_QUICKDISCOVERY":
+    case "WAITING_FOR_DATA_IMPORT":
     case "WAITING_FOR_TAGGING":
     case "WAITING_FOR_SERVICE_NOW_ENABLEMENT":
     case "WAITING_FOR_SERVICE_NOW_CONFIGURATION":

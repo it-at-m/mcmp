@@ -30,6 +30,7 @@
       :option="chartOption"
       :style="{ height: chartHeight, width: '100%' }"
       autoresize
+      @click="onChartClick"
     />
     <p v-else-if="!loading">
       {{
@@ -51,6 +52,7 @@ import { use } from "echarts/core";
 import { CanvasRenderer } from "echarts/renderers";
 import { computed, ref } from "vue";
 import VChart from "vue-echarts";
+import { useRouter } from "vue-router";
 import { useTheme } from "vuetify";
 
 import CommonCard from "@/components/common/CommonCard.vue";
@@ -74,6 +76,7 @@ const limitOptions = [
   { title: "Top 50", value: 50 },
 ];
 const theme = useTheme();
+const router = useRouter();
 const rankingData = computed(() =>
   getGreenItRanking(
     props.statistics,
@@ -84,6 +87,16 @@ const rankingData = computed(() =>
   )
 );
 const chartData = computed(() => [...rankingData.value].reverse());
+function onChartClick(event: {
+  componentType?: string;
+  seriesType?: string;
+  dataIndex?: number;
+}) {
+  if (event.componentType !== "series" || event.seriesType !== "bar") return;
+  const item =
+    event.dataIndex == null ? undefined : chartData.value[event.dataIndex];
+  if (item?.id != null) void router.push(`/appservice/${item.id}`);
+}
 const chartHeight = computed(
   () => `${Math.max(rankingData.value.length * 38 + 60, 200)}px`
 );
@@ -132,6 +145,7 @@ const chartOption = computed(() => {
         type: "bar",
         data: data.map((item) => ({
           value: item.value === null ? null : Number(item.value.toFixed(1)),
+          cursor: item.id != null ? "pointer" : "default",
           itemStyle: { color: item.favorite ? "#f9a825" : "#388E3C" },
         })),
         label: { show: true, position: "right", color: textColor },

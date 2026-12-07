@@ -1,4 +1,5 @@
 export interface AppserviceGreenItStatistics {
+  id?: number;
   name: string;
   favorite: boolean;
   onlyPoweredOff: boolean;

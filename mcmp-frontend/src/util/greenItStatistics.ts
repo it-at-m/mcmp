@@ -22,7 +22,12 @@ export function getGreenItRanking(
           : resource === "ram"
             ? saved / 1024
             : saved;
-      return { name: item.name, value, favorite: item.favorite };
+      return {
+        ...(item.id != null ? { id: item.id } : {}),
+        name: item.name,
+        value,
+        favorite: item.favorite,
+      };
     })
     .sort((a, b) => {
       if (a.value === null)

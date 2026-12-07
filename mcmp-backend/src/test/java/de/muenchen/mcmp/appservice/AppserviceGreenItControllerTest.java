@@ -71,22 +71,22 @@ class AppserviceGreenItControllerTest {
     @Test
     @WithMockUser(authorities = "ROLE_READONLY")
     void readonlyUserCanSeeOnlyAggregatedValues() throws Exception {
-        AppserviceGreenItStatisticsDTO statistics = new AppserviceGreenItStatisticsDTO("Testservice", true, false, 10L, 4096L, 2L, 1024L);
-        AppserviceGreenItStatisticsDTO poweredOff = new AppserviceGreenItStatisticsDTO("Ausgeschaltet", false, true, 4L, 2048L, 4L, 2048L);
+        AppserviceGreenItStatisticsDTO statistics = new AppserviceGreenItStatisticsDTO(42L, "Testservice", true, false, 10L, 4096L, 2L, 1024L);
+        AppserviceGreenItStatisticsDTO poweredOff = new AppserviceGreenItStatisticsDTO(43L, "Ausgeschaltet", false, true, 4L, 2048L, 4L, 2048L);
         when(appserviceService.getGreenItStatistics()).thenReturn(List.of(statistics, poweredOff));
 
         mockMvc.perform(get("/appservice/green-it-statistics"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].name").value("Testservice"))
+                .andExpect(jsonPath("$[0].id").value(42))
                 .andExpect(jsonPath("$[0].favorite").value(true))
                 .andExpect(jsonPath("$[0].onlyPoweredOff").value(false))
                 .andExpect(jsonPath("$[0].savedCpu").value(2))
                 .andExpect(jsonPath("$[0].savedRamMb").value(1024))
                 .andExpect(jsonPath("$[0].servers").doesNotExist())
-                .andExpect(jsonPath("$[0].id").doesNotExist())
                 .andExpect(jsonPath("$[1].onlyPoweredOff").value(true))
                 .andExpect(jsonPath("$[1].favorite").value(false))
-                .andExpect(jsonPath("$[1].id").doesNotExist());
+                .andExpect(jsonPath("$[1].id").value(43));
         verify(appserviceService).getGreenItStatistics();
         verifyNoMoreInteractions(appserviceService);
     }
@@ -94,8 +94,14 @@ class AppserviceGreenItControllerTest {
     @Test
     @WithMockUser(authorities = "ROLE_USER")
     void normalUserCanSeeStatistics() throws Exception {
-        when(appserviceService.getGreenItStatistics()).thenReturn(List.of());
-        mockMvc.perform(get("/appservice/green-it-statistics")).andExpect(status().isOk());
+        AppserviceGreenItStatisticsDTO visible = new AppserviceGreenItStatisticsDTO(42L, "Eigener Service", false, false, 10L, 4096L, 2L, 1024L);
+        AppserviceGreenItStatisticsDTO hidden = new AppserviceGreenItStatisticsDTO(null, "Anderer Service", false, false, 5L, 2048L, 1L, 512L);
+        when(appserviceService.getGreenItStatistics()).thenReturn(List.of(visible, hidden));
+        mockMvc.perform(get("/appservice/green-it-statistics"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(42))
+                .andExpect(jsonPath("$[1].id").doesNotHaveJsonPath())
+                .andExpect(jsonPath("$[1].servers").doesNotExist());
     }
 
     @Test

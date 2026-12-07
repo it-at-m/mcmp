@@ -1,7 +1,10 @@
 package de.muenchen.mcmp.appservice;
 
-/** Öffentlich sichtbare Vergleichswerte ohne Server- oder Service-IDs. */
+import com.fasterxml.jackson.annotation.JsonInclude;
+
+/** Aggregierte Vergleichswerte; Service-IDs nur bei Detailzugriff. */
 public record AppserviceGreenItStatisticsDTO(
+        @JsonInclude(JsonInclude.Include.NON_NULL) Long id,
         String name,
         Boolean favorite,
         Boolean onlyPoweredOff,
@@ -11,7 +14,7 @@ public record AppserviceGreenItStatisticsDTO(
         Long savedRamMb
 ) {
     public static AppserviceGreenItStatisticsDTO from(AppserviceGreenItStatistics statistics) {
-        return new AppserviceGreenItStatisticsDTO(statistics.getName(), statistics.getFavorite(), statistics.getOnlyPoweredOff(), statistics.getTotalCpu(),
+        return new AppserviceGreenItStatisticsDTO(statistics.getId(), statistics.getName(), statistics.getFavorite(), statistics.getOnlyPoweredOff(), statistics.getTotalCpu(),
                 statistics.getTotalRamMb(), statistics.getSavedCpu(), statistics.getSavedRamMb());
     }
 }

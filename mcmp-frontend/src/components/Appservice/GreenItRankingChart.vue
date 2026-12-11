@@ -23,7 +23,7 @@
       />
     </div>
     <p class="text-body-2 mb-2">
-      ★ Anwendungsservice Favoriten oberhalb der Topliste angezeigt.
+      ★ Anwendungsservice Favoriten werden oberhalb der Topliste angezeigt.
     </p>
     <v-chart
       v-if="rankingData.length > 0"

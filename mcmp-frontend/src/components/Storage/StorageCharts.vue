@@ -1,34 +1,19 @@
 <template>
   <v-container class="pa-0">
-    <v-chart
-      v-if="
-        (selectedStorageItem.type == 'NFS' ||
-          selectedStorageItem.type == 'CIFS') &&
-        !selectedStorageItem.isWorm
-      "
-      style="width: 100%; height: clamp(80px, 12vh, 110px)"
-      :option="nfsCifsChartOption"
-      autoresize
-    />
-    <v-chart
-      v-else-if="
-        selectedStorageItem.type == 'QTREE' ||
-        ((selectedStorageItem.type == 'NFS' ||
-          selectedStorageItem.type == 'CIFS') &&
-          selectedStorageItem.isWorm)
-      "
-      style="width: 100%; height: clamp(80px, 12vh, 110px)"
-      :option="qtreeChartOption"
-      autoresize
-    />
-    <v-chart
-      v-else-if="selectedStorageItem.type == 'S3'"
-      style="width: 100%; height: clamp(80px, 12vh, 110px)"
-      :option="s3ChartOption"
-      autoresize
-    />
+    <div
+      ref="chartContainer"
+      class="storage-chart-container"
+    >
+      <v-chart
+        v-if="hasRenderableSize && chartOption"
+        style="width: 100%; height: 100%"
+        :option="chartOption"
+        autoresize
+      />
+    </div>
   </v-container>
 </template>
+
 <script setup lang="ts">
 import type { UnifiedStorageItem } from "@/types/Storage.ts";
 
@@ -41,7 +26,7 @@ import {
 } from "echarts/components";
 import { use } from "echarts/core";
 import { CanvasRenderer } from "echarts/renderers";
-import { computed } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import VChart from "vue-echarts";
 import { useTheme } from "vuetify/framework";
 
@@ -63,6 +48,38 @@ const props = defineProps<{
 }>();
 const theme = useTheme();
 const formatter = useFormatter();
+
+// Width/height of the wrapper; the chart is initialised only when both are > 0
+const chartContainer = ref<HTMLElement | null>(null);
+const hasRenderableSize = ref(false);
+let resizeObserver: ResizeObserver | null = null;
+
+function updateRenderableSize(width: number, height: number) {
+  hasRenderableSize.value = width > 0 && height > 0;
+}
+
+onMounted(() => {
+  const element = chartContainer.value;
+  if (!element) return;
+
+  // Fallback for environments without ResizeObserver (jsdom, older browsers)
+  if (typeof ResizeObserver === "undefined") {
+    updateRenderableSize(element.clientWidth, element.clientHeight);
+    return;
+  }
+
+  resizeObserver = new ResizeObserver((entries) => {
+    const entry = entries[0];
+    if (!entry) return;
+    updateRenderableSize(entry.contentRect.width, entry.contentRect.height);
+  });
+  resizeObserver.observe(element);
+});
+
+onBeforeUnmount(() => {
+  resizeObserver?.disconnect();
+  resizeObserver = null;
+});
 
 const bytesPerGb = 1024 * 1024 * 1024;
 
@@ -213,9 +230,9 @@ const nfsCifsChartOption = computed(() => {
     {
       value: Math.max(
         previewSizeBytes.value -
-          reserveSize -
-          logicalUsedByAfs -
-          snapshotOverflowIntoAfs,
+        reserveSize -
+        logicalUsedByAfs -
+        snapshotOverflowIntoAfs,
         0
       ),
       name: "Aktives Dateisystem: frei",
@@ -262,4 +279,33 @@ const s3ChartOption = computed(() => {
     },
   ]);
 });
+
+// Pick the option for the current storage type; null means "render nothing"
+const chartOption = computed(() => {
+  const item = props.selectedStorageItem;
+
+  if ((item.type === "NFS" || item.type === "CIFS") && !item.isWorm) {
+    return nfsCifsChartOption.value;
+  }
+
+  if (
+    item.type === "QTREE" ||
+    ((item.type === "NFS" || item.type === "CIFS") && item.isWorm)
+  ) {
+    return qtreeChartOption.value;
+  }
+
+  if (item.type === "S3") {
+    return s3ChartOption.value;
+  }
+
+  return null;
+});
 </script>
+
+<style scoped>
+.storage-chart-container {
+  width: 100%;
+  height: clamp(80px, 12vh, 110px);
+}
+</style>

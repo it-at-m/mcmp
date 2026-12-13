@@ -22,21 +22,27 @@ function mountServerPools(
 }
 
 function protocolSelect(wrapper: ReturnType<typeof mount>) {
-  return wrapper
+  const select = wrapper
     .findAllComponents(VSelect)
-    .find((c) => c.props("label") === "Protokoll*")!;
+    .find((c) => c.props("label") === "Protokoll*");
+  if (!select) throw new Error("Protocol select not found");
+  return select;
 }
 
 function loadbalancingModeSelect(wrapper: ReturnType<typeof mount>) {
-  return wrapper
+  const select = wrapper
     .findAllComponents(VSelect)
-    .find((c) => c.props("label") === "Loadbalancing Modus*")!;
+    .find((c) => c.props("label") === "Loadbalancing Modus*");
+  if (!select) throw new Error("Loadbalancing mode select not found");
+  return select;
 }
 
 function memberSelect(wrapper: ReturnType<typeof mount>) {
-  return wrapper
+  const select = wrapper
     .findAllComponents(VSelect)
-    .find((c) => c.props("label") === "Server Auswahl*")!;
+    .find((c) => c.props("label") === "Server Auswahl*");
+  if (!select) throw new Error("Server select not found");
+  return select;
 }
 
 function monitorRadios(wrapper: ReturnType<typeof mount>) {
@@ -168,7 +174,9 @@ describe("LoadbalancerOrderServerPools.vue — monitors", () => {
     const { wrapper, ldblOrder } = mountServerPools();
     monitorRadios(wrapper).vm.$emit("update:modelValue", "https");
     await wrapper.vm.$nextTick();
-    expect((ldblOrder.server_pools[0].monitors[0] as any).type).toBe("https");
+    expect(ldblOrder.server_pools[0].monitors).toEqual([
+      expect.objectContaining({ type: "https" }),
+    ]);
   });
 
   test("switching pool protocol to https while an HTTP monitor is active falls back to tcp monitor", async () => {
@@ -204,6 +212,8 @@ describe("LoadbalancerOrderServerPools.vue — monitors", () => {
     protocolSelect(wrapper).vm.$emit("update:modelValue", "tcp");
     await wrapper.vm.$nextTick();
 
-    expect((ldblOrder.server_pools[0].monitors[0] as any).type).toBe("http");
+    expect(ldblOrder.server_pools[0].monitors).toEqual([
+      expect.objectContaining({ type: "http" }),
+    ]);
   });
 });

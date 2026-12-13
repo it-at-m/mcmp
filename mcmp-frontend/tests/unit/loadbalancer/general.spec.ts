@@ -9,12 +9,12 @@ import {
   globalMountOptions,
 } from "./test-utils";
 
-vi.mock("@/api/appserviceService.ts", () => ({
-  default: { getAppservices: vi.fn().mockResolvedValue({ content: [] }) },
-}));
 vi.mock("@/api/infobloxFQDNService.ts", () => ({
   default: { getFreeDnsEntry: vi.fn() },
 }));
+
+type LoadbalancerOrder = ReturnType<typeof createDefaultLoadbalancerOrder>;
+type Appservice = NonNullable<LoadbalancerOrder["appservice"]>;
 
 const appservice = {
   id: 1,
@@ -22,7 +22,7 @@ const appservice = {
   hasServers: true,
   environment: "prod",
   isFavorite: false,
-} as any;
+} as unknown as Appservice;
 
 function mountGeneral() {
   const ldblOrder = createDefaultLoadbalancerOrder();
@@ -34,9 +34,11 @@ function mountGeneral() {
 }
 
 function dnsField(wrapper: ReturnType<typeof mount>) {
-  return wrapper
+  const field = wrapper
     .findAllComponents(VTextField)
-    .find((c) => c.props("label") === "DNS Eintrag*")!;
+    .find((c) => c.props("label") === "DNS Eintrag*");
+  if (!field) throw new Error("DNS field not found");
+  return field;
 }
 
 afterEach(() => {

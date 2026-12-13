@@ -247,12 +247,6 @@ async function onOpenedCheckActions() {
   }
 }
 
-const hasDeactivationReason = computed(() =>
-  Object.entries(actionsEnabled.value).some(
-    ([action, enabled]) => !enabled && deactivationReasons.value[action]
-  )
-);
-
 const showMainCard = computed(() => {
   return (
     !props.checkForEnabledActions ||

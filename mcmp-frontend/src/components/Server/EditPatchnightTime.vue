@@ -42,7 +42,10 @@
           :value="time"
         />
       </v-radio-group>
-      <strong>Bitte beachten, die  Änderung des Patchnight-Zeitfenstern wird nicht sofort angezeigt.</strong>
+      <strong
+        >Bitte beachten, die Änderung des Patchnight-Zeitfenstern wird nicht
+        sofort angezeigt.</strong
+      >
     </v-form>
   </common-dialog>
 </template>

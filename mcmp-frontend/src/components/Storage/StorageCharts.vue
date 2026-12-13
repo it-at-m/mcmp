@@ -230,9 +230,9 @@ const nfsCifsChartOption = computed(() => {
     {
       value: Math.max(
         previewSizeBytes.value -
-        reserveSize -
-        logicalUsedByAfs -
-        snapshotOverflowIntoAfs,
+          reserveSize -
+          logicalUsedByAfs -
+          snapshotOverflowIntoAfs,
         0
       ),
       name: "Aktives Dateisystem: frei",

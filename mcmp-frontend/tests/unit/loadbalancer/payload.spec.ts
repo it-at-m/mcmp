@@ -45,9 +45,11 @@ function mountWizard(
 }
 
 function selectByLabel(wrapper: ReturnType<typeof mount>, label: string) {
-  return wrapper
+  const select = wrapper
     .findAllComponents(VSelect)
-    .find((c) => c.props("label") === label)!;
+    .find((c) => c.props("label") === label);
+  if (!select) throw new Error(`Select with label "${label}" not found`);
+  return select;
 }
 
 describe("Loadbalancer order wizard — full payload assembly", () => {

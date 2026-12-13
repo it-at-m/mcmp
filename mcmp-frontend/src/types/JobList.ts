@@ -1,9 +1,5 @@
 import type { TaggingAction } from "@/types/TaggingAction";
 
-
-
-
-
 export default class JobList {
   constructor(
     public appServiceId: number,
@@ -45,6 +41,7 @@ export default class JobList {
     public taggingStatus: string,
     public title: string,
     public userName: string,
+    public userDepartment: string,
     public awxJobErrorMessage: string,
     public awxJobArtifacts: string,
     public awxJobOrg: string,

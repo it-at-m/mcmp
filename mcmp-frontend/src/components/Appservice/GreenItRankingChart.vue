@@ -49,6 +49,7 @@ import type { GreenItRanking, GreenItResource } from "@/util/greenItStatistics";
 import { BarChart } from "echarts/charts";
 import { GridComponent, TooltipComponent } from "echarts/components";
 import { use } from "echarts/core";
+import { LegacyGridContainLabel } from "echarts/features";
 import { CanvasRenderer } from "echarts/renderers";
 import { computed, ref } from "vue";
 import VChart from "vue-echarts";
@@ -58,7 +59,13 @@ import { useTheme } from "vuetify";
 import CommonCard from "@/components/common/CommonCard.vue";
 import { getGreenItRanking } from "@/util/greenItStatistics";
 
-use([CanvasRenderer, BarChart, GridComponent, TooltipComponent]);
+use([
+  CanvasRenderer,
+  BarChart,
+  GridComponent,
+  TooltipComponent,
+  LegacyGridContainLabel,
+]);
 
 const props = defineProps<{
   title: string;

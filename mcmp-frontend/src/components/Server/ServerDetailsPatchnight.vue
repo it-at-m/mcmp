@@ -163,6 +163,10 @@ const props = defineProps<{
   selectedServer: Server;
 }>();
 
+defineEmits<{
+  changed: [];
+}>();
+
 const formatter = useFormatter();
 
 function change_patchnight_time(time: string) {

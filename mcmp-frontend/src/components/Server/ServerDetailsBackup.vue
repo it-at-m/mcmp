@@ -236,6 +236,10 @@ const props = defineProps<{
   loading: boolean[];
 }>();
 
+defineEmits<{
+  changed: [];
+}>();
+
 const selectedTypes = ref<string[]>([]);
 const jobLoading = ref(false);
 const formatter = useFormatter();

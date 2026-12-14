@@ -238,6 +238,7 @@ public interface JobRepository extends JpaRepository<Job, Long> {
                j.tagging_status as taggingStatus,
                j.title as title,
                u.name as userName,
+               u.department as userDepartment,
                aj.awx_job_error_message as awxJobErrorMessage,
                aj.awx_job_artifacts as awxJobArtifacts,
                aj.awx_job_org as awxJobOrg,
@@ -385,6 +386,7 @@ public interface JobRepository extends JpaRepository<Job, Long> {
                j.tagging_status as taggingStatus,
                j.title as title,
                u.name as userName,
+               u.department as userDepartment,
                aj.awx_job_error_message as awxJobErrorMessage,
                aj.awx_job_artifacts as awxJobArtifacts,
                aj.awx_job_org as awxJobOrg,
@@ -531,7 +533,7 @@ public interface JobRepository extends JpaRepository<Job, Long> {
                 FROM cmp.job_incident ji
                 LEFT JOIN cmp.awx_job aj ON aj.id = ji.awx_job_id
                 WHERE ji.job_id = :jobId
-                ORDER BY ji.id DESC
+                ORDER BY ji.id ASC
                 """, nativeQuery = true)
     List<JobIncidentSummary> findIncidentSummariesByJobId(@Param("jobId") Long jobId);
 }

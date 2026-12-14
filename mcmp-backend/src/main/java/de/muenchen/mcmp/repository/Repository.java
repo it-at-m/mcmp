@@ -3,6 +3,7 @@ package de.muenchen.mcmp.repository;
 import de.muenchen.mcmp.appservice.Appservice;
 import de.muenchen.mcmp.common.AbstractEntity;
 import de.muenchen.mcmp.server.Server;
+import de.muenchen.mcmp.types.RepositorySource;
 import jakarta.persistence.*;
 import jakarta.validation.constraints.NotNull;
 import lombok.Getter;
@@ -61,4 +62,8 @@ public class Repository extends AbstractEntity {
             inverseJoinColumns = @JoinColumn(name = "appservice_id")
     )
     private Set<Appservice> appservices = new LinkedHashSet<>();
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "source", nullable = false, length = 32)
+    private RepositorySource source = RepositorySource.UNKNOWN;
 }

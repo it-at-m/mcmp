@@ -43,9 +43,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
-import java.time.LocalDateTime;
-import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
+import java.time.*;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeFormatterBuilder;
 import java.time.format.DateTimeParseException;
@@ -81,6 +79,10 @@ public class SnowService {
     private static final String CMDB_CI_WIN_SERVER = "cmdb_ci_win_server";
     private static final String CMDB_CI_LINUX_SERVER = "cmdb_ci_linux_server";
     private static final String CMDB_CI_VMWARE_INSTANCE = "cmdb_ci_vmware_instance";
+    // Recently created associations are kept when they are missing from the ServiceNow
+    // payload. The import reads all data before writing it back, so a tagging or
+    // discovery which happens while the import is running is not part of the payload.
+    private static final Duration ASSIGNMENT_PROTECTION = Duration.ofHours(2);
     private final AppserviceRepository appserviceRepository;
     private final UserRepository userRepository;
     private final GroupRepository groupRepository;
@@ -1075,6 +1077,16 @@ public class SnowService {
         // Cleanup CIs
         for (final LbVirtualServerCi ci : allCis) {
             if (!importedSysIds.contains(ci.getSnowSysId())) {
+                // A CI created by the scheduler while this import was running is missing
+                // from the payload. repository.delete() would cascade to the rows in
+                // lb_virtual_server_ci_has_appservices without applying the protection
+                // window. Check the CI's own created_at to keep both the CI and its
+                // associations when they are still inside the 2h protection window.
+                if (isWithinAssignmentProtection(ci.getCreatedAt())) {
+                    log.info("Keeping recently created LbVirtualServerCi {} (created_at={})",
+                            ci.getSnowName(), ci.getCreatedAt());
+                    continue;
+                }
                 lbVirtualServerCiRepository.delete(ci);
                 log.debug("Deleted LbVirtualServerCi (not in import): {}", ci.getSnowName());
             }
@@ -1152,16 +1164,29 @@ public class SnowService {
         }
 
         for (final Repository repo : allRepos) {
-            if (!importedRepoIds.contains(repo.getId())) {
-                if (repo.getSnowSysId() != null || repo.getSnowName() != null || repo.getSnowSysClass() != null) {
-                    try {
-                        repositoryRepository.updateSnowFields(repo.getId(), null, null, null, null);
-                        repositoryRepository.deleteAppServiceAssociations(repo.getId());
-                        log.debug("Cleared Snow fields and associations for Repository: {}", repo.getName());
-                    } catch (Exception e) {
-                        log.error("Failed to clear Snow fields and associations for Repository: id={}, name={}", repo.getId(), repo.getName(), e);
-                    }
-                }
+            if (importedRepoIds.contains(repo.getId())) {
+                continue;
+            }
+            if (repo.getSnowSysId() == null && repo.getSnowName() == null && repo.getSnowSysClass() == null) {
+                continue;
+            }
+
+            // A repository which was discovered or tagged by the scheduler while this
+            // import was running is missing from the payload. Keeping its Snow identity
+            // prevents the tagging result from being reverted; a real deletion is
+            // applied on a later run once the protection window has elapsed.
+            if (isWithinAssignmentProtection(repo.getSnowLastDiscovered())) {
+                log.info("Keeping recently discovered Snow identity of repository {} (snow_last_discovered={})",
+                        repo.getName(), repo.getSnowLastDiscovered());
+                continue;
+            }
+
+            try {
+                repositoryRepository.deleteAppServiceAssociationsOlderThan(repo.getId(), assignmentProtectionCutoff());
+                repositoryRepository.updateSnowFields(repo.getId(), null, null, null, null);
+                log.debug("Cleared Snow fields and associations for Repository: {}", repo.getName());
+            } catch (Exception e) {
+                log.error("Failed to clear Snow fields and associations for Repository: id={}, name={}", repo.getId(), repo.getName(), e);
             }
         }
     }
@@ -1172,14 +1197,36 @@ public class SnowService {
         final Set<String> currentSet = currentNumbers != null ? currentNumbers : Collections.emptySet();
 
         if (!currentSet.equals(incomingSet)) {
+            // Only associations older than the protection window are removed, so a
+            // tagging performed by the scheduler during this import is not reverted.
+            final OffsetDateTime cutoff = assignmentProtectionCutoff();
             if (cleanIncoming.isEmpty()) {
-                repositoryRepository.deleteAppServiceAssociations(repoId);
+                repositoryRepository.deleteAppServiceAssociationsOlderThan(repoId, cutoff);
             } else {
-                repositoryRepository.deleteObsoleteAppServiceAssociations(repoId, cleanIncoming);
+                repositoryRepository.deleteObsoleteAppServiceAssociations(repoId, cleanIncoming, cutoff);
+            }
+
+            // Adding is always safe: ON CONFLICT DO NOTHING keeps existing rows intact.
+            if (!cleanIncoming.isEmpty()) {
                 repositoryRepository.addAppServiceAssociations(repoId, cleanIncoming);
             }
             log.debug("Synchronized AppService associations for repo ID {}: {} incoming numbers", repoId, cleanIncoming.size());
         }
+    }
+
+    /** Cutoff used for the association protection window. */
+    private OffsetDateTime assignmentProtectionCutoff() {
+        return OffsetDateTime.now().minus(ASSIGNMENT_PROTECTION);
+    }
+
+    /** Reports whether the given ServiceNow identity timestamp is still inside the protection window. */
+    private boolean isWithinAssignmentProtection(final OffsetDateTime timestamp) {
+        return timestamp != null && timestamp.isAfter(assignmentProtectionCutoff());
+    }
+
+    /** Reports whether the given creation timestamp is still inside the protection window. */
+    private boolean isWithinAssignmentProtection(final Instant timestamp) {
+        return timestamp != null && timestamp.isAfter(assignmentProtectionCutoff().toInstant());
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -1462,10 +1509,14 @@ public class SnowService {
         final Set<String> currentNumbers = lbVirtualServerRepository.findAppserviceNumbersByVsId(vsId);
 
         if (!currentNumbers.equals(incomingSet)) {
+            // Only associations older than the protection window are removed. A tagging
+            // performed while this import was running is not part of the payload and
+            // must not be reverted by the cleanup.
+            final OffsetDateTime cutoff = assignmentProtectionCutoff();
             if (cleanIncoming.isEmpty()) {
-                lbVirtualServerCiRepository.deleteVsAppServiceAssociations(vsId);
+                lbVirtualServerCiRepository.deleteVsAppServiceAssociations(vsId, cutoff);
             } else {
-                lbVirtualServerCiRepository.deleteObsoleteVsAppServiceAssociations(vsId, cleanIncoming);
+                lbVirtualServerCiRepository.deleteObsoleteVsAppServiceAssociations(vsId, cleanIncoming, cutoff);
                 lbVirtualServerCiRepository.addVsAppServiceAssociations(vsId, cleanIncoming);
             }
             log.debug("Synchronized AppService associations for VirtualServer ID {}: {} incoming numbers", vsId, cleanIncoming.size());
@@ -1478,10 +1529,12 @@ public class SnowService {
         final Set<String> currentSet = currentNumbers != null ? currentNumbers : Collections.emptySet();
 
         if (!currentSet.equals(incomingSet)) {
+            // Only associations older than the protection window are removed (see updateVsAppServiceAssociations)
+            final OffsetDateTime cutoff = assignmentProtectionCutoff();
             if (cleanIncoming.isEmpty()) {
-                lbVirtualServerCiRepository.deleteAppServiceAssociations(ciId);
+                lbVirtualServerCiRepository.deleteAppServiceAssociations(ciId, cutoff);
             } else {
-                lbVirtualServerCiRepository.deleteObsoleteAppServiceAssociations(ciId, cleanIncoming);
+                lbVirtualServerCiRepository.deleteObsoleteAppServiceAssociations(ciId, cleanIncoming, cutoff);
                 lbVirtualServerCiRepository.addAppServiceAssociations(ciId, cleanIncoming);
             }
             log.debug("Synchronized AppService associations for CI ID {}: {} incoming numbers", ciId, cleanIncoming.size());
@@ -1557,8 +1610,14 @@ public class SnowService {
 
     private void processSnowKubernetesNamespaces(KubernetesCluster cluster, List<SnowDataRequestDTO.KubernetesNamespaceDTO> namespaceDTOs) {
         final List<KubernetesNamespace> existingNamespaces = kubernetesNamespaceRepository.findAllByClusterIdWithAppservices(cluster.getId());
-        final Map<String, KubernetesNamespace> namespaceMap = existingNamespaces.stream()
-                .collect(Collectors.toMap(KubernetesNamespace::getSysId, Function.identity()));
+        final Map<String, KubernetesNamespace> namespaceBySysId = existingNamespaces.stream()
+                .collect(Collectors.toMap(KubernetesNamespace::getSysId, Function.identity(), (existing, replacement) -> existing));
+        // k8s_uid is a stable, globally unique identifier. The scheduler may create a
+        // namespace without the ServiceNow sys_id, so use it as a fallback key to avoid
+        // inserting a duplicate row (unique constraint kubernetes_namespace_k8s_uid_key).
+        final Map<String, KubernetesNamespace> namespaceByK8sUid = existingNamespaces.stream()
+                .filter(ns -> ns.getK8sUid() != null)
+                .collect(Collectors.toMap(KubernetesNamespace::getK8sUid, Function.identity(), (existing, replacement) -> existing));
 
         final Set<String> importedNamespaceSysIds = new HashSet<>();
 
@@ -1567,7 +1626,19 @@ public class SnowService {
                 if (dto.sysId() == null) continue;
                 importedNamespaceSysIds.add(dto.sysId());
 
-                KubernetesNamespace namespace = namespaceMap.get(dto.sysId());
+                KubernetesNamespace namespace = namespaceBySysId.get(dto.sysId());
+
+                if (namespace == null && dto.k8sUid() != null) {
+                    namespace = namespaceByK8sUid.get(dto.k8sUid());
+                    if (namespace != null) {
+                        // Scheduler-created namespace with a different sys_id: reconcile it to
+                        // ServiceNow's sys_id so subsequent imports match by sys_id again.
+                        log.info("Matched KubernetesNamespace by k8s_uid {} (reconciling sys_id {} -> {})",
+                                dto.k8sUid(), namespace.getSysId(), dto.sysId());
+                        namespace.setSysId(dto.sysId());
+                    }
+                }
+
                 if (namespace == null) {
                     namespace = new KubernetesNamespace();
                     namespace.setSysId(dto.sysId());
@@ -1588,6 +1659,16 @@ public class SnowService {
         // Cleanup Namespaces for this Cluster
         for (final KubernetesNamespace namespace : existingNamespaces) {
             if (!importedNamespaceSysIds.contains(namespace.getSysId())) {
+                // A namespace created by the scheduler while this import was running is
+                // missing from the payload. repository.delete() would cascade to the rows in
+                // kubernetes_namespace_has_appservices without applying the protection
+                // window. Check the namespace's own created_at to keep both the namespace
+                // and its associations when they are still inside the 2h protection window.
+                if (isWithinAssignmentProtection(namespace.getCreatedAt())) {
+                    log.info("Keeping recently created KubernetesNamespace {} (created_at={})",
+                            namespace.getName(), namespace.getCreatedAt());
+                    continue;
+                }
                 kubernetesNamespaceRepository.delete(namespace);
                 log.debug("Deleted KubernetesNamespace (not in import for cluster {}): {}", cluster.getName(), namespace.getName());
             }
@@ -1605,12 +1686,15 @@ public class SnowService {
     private void updateNamespaceAppServiceAssociations(Long namespaceId, List<String> incomingNumbers, Set<String> currentNumbers) {
         final List<String> cleanIncoming = incomingNumbers != null ? incomingNumbers : Collections.emptyList();
         final Set<String> incomingSet = new HashSet<>(cleanIncoming);
+        final Set<String> currentSet = currentNumbers != null ? currentNumbers : Collections.emptySet();
 
-        if (!currentNumbers.equals(incomingSet)) {
+        if (!currentSet.equals(incomingSet)) {
+            // Only associations older than the protection window are removed (see updateVsAppServiceAssociations)
+            final OffsetDateTime cutoff = assignmentProtectionCutoff();
             if (cleanIncoming.isEmpty()) {
-                kubernetesNamespaceRepository.deleteAppServiceAssociations(namespaceId);
+                kubernetesNamespaceRepository.deleteAppServiceAssociations(namespaceId, cutoff);
             } else {
-                kubernetesNamespaceRepository.deleteObsoleteAppServiceAssociations(namespaceId, cleanIncoming);
+                kubernetesNamespaceRepository.deleteObsoleteAppServiceAssociations(namespaceId, cleanIncoming, cutoff);
                 kubernetesNamespaceRepository.addAppServiceAssociations(namespaceId, cleanIncoming);
             }
             log.debug("Synchronized AppService associations for namespace ID {}: {} incoming numbers", namespaceId, cleanIncoming.size());
@@ -1965,8 +2049,8 @@ public class SnowService {
     }
 
     private void updateServerAssignments(final Appservice appService, final List<String> ciSysIds, final Map<String, Server> serversBySnowSysIdMap) {
-        // Neue Server-IDs aus Snow-Daten ermitteln
-        Set<Long> incomingServerIds = new HashSet<>();
+        // Collect the server ids that are present in the incoming ServiceNow payload
+        final Set<Long> incomingServerIds = new HashSet<>();
         if (ciSysIds != null && !ciSysIds.isEmpty()) {
             for (final String ciSysId : ciSysIds) {
                 final Server server = serversBySnowSysIdMap.get(ciSysId);
@@ -1976,48 +2060,39 @@ public class SnowService {
             }
         }
 
-        // Schutzzeit für neue Beziehungen
-        OffsetDateTime twoHoursAgo = OffsetDateTime.now().minusHours(2);
+        // Load every created_at timestamp of this AppService in one query (performance)
+        final Map<Long, OffsetDateTime> assignmentCreatedAtMap = getAssignmentCreatedAtMap(appService.getId());
 
-        // ALLE created_at Timestamps für diesen AppService auf einmal laden (Performance!)
-        Map<Long, OffsetDateTime> assignmentCreatedAtMap = getAssignmentCreatedAtMap(appService.getId());
+        final Set<Server> currentServers = new HashSet<>(appService.getServers());
+        final Set<Server> serversToRemove = new HashSet<>();
+        final Set<Server> serversToAdd = new HashSet<>();
 
-        // Aktuelle Server als Set für schnelle Lookups
-        Set<Server> currentServers = new HashSet<>(appService.getServers());
-
-        // Server die entfernt werden sollen
-        Set<Server> serversToRemove = new HashSet<>();
-
-        // Server die hinzugefügt werden sollen
-        Set<Server> serversToAdd = new HashSet<>();
-
-        // Bestehende Server durchgehen und prüfen welche entfernt werden sollen
-        for (Server existingServer : currentServers) {
-            if (!incomingServerIds.contains(existingServer.getId())) {
-                // Server ist NICHT in Snow-Daten - prüfen ob noch innerhalb Schutzzeit
-                OffsetDateTime assignmentCreatedAt = assignmentCreatedAtMap.get(existingServer.getId());
-
-                if (assignmentCreatedAt != null && assignmentCreatedAt.isAfter(twoHoursAgo)) {
-                    // Noch innerhalb der Schutzzeit (< 2 Stunden alt) - behalten
-                    log.debug("Protected recent assignment: AppService={}, Server={}, created={}",
-                            appService.getNumber(), existingServer.getName(), assignmentCreatedAt);
-                } else {
-                    // Älter als 2 Stunden und nicht in Snow - wird gelöscht
-                    serversToRemove.add(existingServer);
-                    log.debug("Removing assignment (not in Snow data): AppService={}, Server={}",
-                            appService.getNumber(), existingServer.getName());
-                }
+        // Check existing servers for removal
+        for (final Server existingServer : currentServers) {
+            if (incomingServerIds.contains(existingServer.getId())) {
+                continue;
+            }
+            final OffsetDateTime assignmentCreatedAt = assignmentCreatedAtMap.get(existingServer.getId());
+            if (isWithinAssignmentProtection(assignmentCreatedAt)) {
+                // Still inside the protection window - keep the association. The import read
+                // ServiceNow before this tagging happened, so a missing entry in the payload
+                // is not proof that the association is obsolete.
+                log.debug("Protected recent assignment: AppService={}, Server={}, created={}",
+                        appService.getNumber(), existingServer.getName(), assignmentCreatedAt);
+            } else {
+                serversToRemove.add(existingServer);
+                log.debug("Removing assignment (not in Snow data): AppService={}, Server={}, created={}",
+                        appService.getNumber(), existingServer.getName(), assignmentCreatedAt);
             }
         }
 
-        // Map für schnelleren Lookup erstellen: serverId -> Server
-        Map<Long, Server> serverByIdMap = serversBySnowSysIdMap.values().stream()
+        // Lookup map for the servers delivered by ServiceNow
+        final Map<Long, Server> serverByIdMap = serversBySnowSysIdMap.values().stream()
                 .collect(Collectors.toMap(Server::getId, Function.identity(), (existing, replacement) -> existing));
 
-        // Neue Server aus Snow-Daten hinzufügen (die noch nicht in der Beziehung sind)
-        for (Long serverId : incomingServerIds) {
-            Server server = serverByIdMap.get(serverId);
-
+        // Adding an association is always allowed, ON CONFLICT DO NOTHING keeps it idempotent
+        for (final Long serverId : incomingServerIds) {
+            final Server server = serverByIdMap.get(serverId);
             if (server != null && !currentServers.contains(server)) {
                 serversToAdd.add(server);
                 log.debug("Adding new assignment from Snow: AppService={}, Server={}",
@@ -2025,9 +2100,12 @@ public class SnowService {
             }
         }
 
-        // Nur tatsächliche Änderungen durchführen
-        appService.getServers().removeAll(serversToRemove);
-        appService.getServers().addAll(serversToAdd);
+        if (!serversToRemove.isEmpty()) {
+            appService.getServers().removeAll(serversToRemove);
+        }
+        if (!serversToAdd.isEmpty()) {
+            appService.getServers().addAll(serversToAdd);
+        }
     }
 
     private EnvironmentType parseEnvironmentType(final String environment) {
@@ -2055,43 +2133,43 @@ public class SnowService {
     }
 
     /**
-     * Entfernt Server aus einem AppService, die nicht mehr existieren.
-     * Beziehungen, die jünger als 2 Stunden sind, werden geschützt und nicht gelöscht.
+     * Removes servers from an AppService that no longer exist.
+     * Associations that are younger than the protection window are kept.
      */
     private void removeInvalidServersWithProtection(Appservice appService) {
-        OffsetDateTime twoHoursAgo = OffsetDateTime.now().minusHours(2);
-
-        // ALLE created_at Timestamps für diesen AppService auf einmal laden
+        // Load all created_at timestamps of this AppService in one query
         Map<Long, OffsetDateTime> assignmentCreatedAtMap = getAssignmentCreatedAtMap(appService.getId());
 
-        // Server die entfernt werden sollen
         Set<Server> serversToRemove = new HashSet<>();
 
         for (Server server : appService.getServers()) {
-            if (!serverRepository.existsById(server.getId())) {
-                // Server existiert nicht mehr - prüfen ob die Beziehung jünger als 2 Stunden ist
-                OffsetDateTime assignmentCreatedAt = assignmentCreatedAtMap.get(server.getId());
-
-                if (assignmentCreatedAt != null && assignmentCreatedAt.isAfter(twoHoursAgo)) {
-                    // Beziehung ist noch zu neu - behalten (Schutz vor Timing-Problem)
-                    log.debug("Protected recent assignment from deletion: AppService={}, Server={}, created={}",
-                            appService.getNumber(), server.getName(), assignmentCreatedAt);
-                } else {
-                    // Beziehung ist alt genug - kann gelöscht werden
-                    serversToRemove.add(server);
-                    log.debug("Removing invalid server assignment: AppService={}, Server={}",
-                            appService.getNumber(), server.getName());
-                }
+            if (serverRepository.existsById(server.getId())) {
+                continue;
+            }
+            OffsetDateTime assignmentCreatedAt = assignmentCreatedAtMap.get(server.getId());
+            if (isWithinAssignmentProtection(assignmentCreatedAt)) {
+                // Association is too recent - keep it (protection against the import timing gap)
+                log.debug("Protected recent assignment from deletion: AppService={}, Server={}, created={}",
+                        appService.getNumber(), server.getName(), assignmentCreatedAt);
+            } else {
+                // Association is old enough and the server is gone - it can be removed
+                serversToRemove.add(server);
+                log.debug("Removing invalid server assignment: AppService={}, Server={}",
+                        appService.getNumber(), server.getName());
             }
         }
 
-        // Nur tatsächliche Änderungen durchführen
-        appService.getServers().removeAll(serversToRemove);
+        // Apply only real changes
+        if (!serversToRemove.isEmpty()) {
+            appService.getServers().removeAll(serversToRemove);
+        }
     }
 
     /**
-     * Lädt alle created_at Timestamps für einen AppService in einer Query.
-     * @return Map mit server_id -> created_at
+     * Loads all created_at timestamps of the associations between an AppService and its servers
+     * with a single query.
+     *
+     * @return map of server id -> created_at, expressed as a UTC instant
      */
     private Map<Long, OffsetDateTime> getAssignmentCreatedAtMap(Long appserviceId) {
         Map<Long, OffsetDateTime> result = new HashMap<>();
@@ -2102,12 +2180,18 @@ public class SnowService {
             for (Object[] row : rows) {
                 Long serverId = ((Number) row[0]).longValue();
 
-                if (row[1] instanceof java.sql.Timestamp) {
-                    OffsetDateTime createdAt = ((java.sql.Timestamp) row[1]).toLocalDateTime().atOffset(ZoneOffset.UTC);
-                    result.put(serverId, createdAt);
-                } else if (row[1] instanceof java.time.LocalDateTime) {
-                    OffsetDateTime createdAt = ((java.time.LocalDateTime) row[1]).atOffset(ZoneOffset.UTC);
-                    result.put(serverId, createdAt);
+                // A timestamptz column is returned as java.sql.Timestamp. Calling
+                // toLocalDateTime() on it would yield the local wall clock already, so the
+                // additional atOffset(UTC) would shift the value into the future by the
+                // current zone offset and silently stretch the protection window.
+                // Converting via toInstant() keeps the real UTC instant.
+                if (row[1] instanceof java.sql.Timestamp ts) {
+                    result.put(serverId, ts.toInstant().atOffset(ZoneOffset.UTC));
+                } else if (row[1] instanceof java.time.LocalDateTime ldt) {
+                    // Column without time zone information - the value is already UTC wall clock
+                    result.put(serverId, ldt.atOffset(ZoneOffset.UTC));
+                } else if (row[1] instanceof OffsetDateTime odt) {
+                    result.put(serverId, odt.withOffsetSameInstant(ZoneOffset.UTC));
                 }
             }
         } catch (Exception e) {

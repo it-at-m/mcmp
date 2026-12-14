@@ -475,6 +475,7 @@ import ServerDetailsNetzwerk from "@/components/Server/ServerDetailsNetzwerk.vue
 import ServerDetailsPatchnight from "@/components/Server/ServerDetailsPatchnight.vue";
 import ServerDetailsRepos from "@/components/Server/ServerDetailsRepos.vue";
 import ServerList from "@/components/Server/ServerList.vue";
+import { useAutoRefresh } from "@/composables/useAutoRefresh";
 import { useCollapsibleCards } from "@/composables/useCollapsibleCards";
 import { useScrollRestoration } from "@/composables/useScrollRestoration";
 import { useTabQuerySync } from "@/composables/useTabQuerySync";
@@ -522,7 +523,6 @@ const history = ref<import("@/types/Page").Page<JobList> | null>(null);
 const loadingHistory = ref(true);
 const unActivateServerListRow = ref(false);
 const hasAtLeastOneServer = ref(true);
-const refreshInterval = ref<ReturnType<typeof setInterval> | null>(null);
 const serverListRef = ref<InstanceType<typeof ServerList> | null>(null);
 const hasOpenDialog = ref(false);
 const route = useRoute();
@@ -540,6 +540,13 @@ const currentSortBy = ref<string | null>(null);
 const currentSortDesc = ref(false);
 
 const emit = defineEmits<(e: "getNotification") => void>();
+
+const { start: startAutoRefresh, stop: stopAutoRefresh } = useAutoRefresh(
+  () => {
+    refreshServerData();
+    emit("getNotification");
+  }
+);
 
 provide("registerOpenDialog", registerOpenDialog);
 provide("unregisterOpenDialog", unregisterOpenDialog);
@@ -857,25 +864,6 @@ function unregisterOpenDialog() {
 function refreshServerData() {
   if (selectedServer.value.length > 0 && !hasOpenDialog.value) {
     getSelectedServer(true); // true = silent mode without loading spinner
-  }
-}
-
-function startAutoRefresh() {
-  if (refreshInterval.value) {
-    clearInterval(refreshInterval.value);
-  }
-
-  // Start new interval (60 seconds = 60000ms)
-  refreshInterval.value = setInterval(() => {
-    refreshServerData();
-    emit("getNotification");
-  }, 60000);
-}
-
-function stopAutoRefresh() {
-  if (refreshInterval.value) {
-    clearInterval(refreshInterval.value);
-    refreshInterval.value = null;
   }
 }
 

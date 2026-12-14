@@ -8,6 +8,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 
@@ -192,8 +193,11 @@ public interface KubernetesNamespaceRepository extends JpaRepository<KubernetesN
     void removeNamespaceFromFavorites(@Param("namespaceId") Long namespaceId, @Param("username") String username);
 
     @Modifying
-    @Query(value = "DELETE FROM kubernetes_namespace_has_appservices WHERE kubernetes_namespace_id = :namespaceId", nativeQuery = true)
-    void deleteAppServiceAssociations(@Param("namespaceId") Long namespaceId);
+    @Query(value = "DELETE FROM kubernetes_namespace_has_appservices " +
+            "WHERE kubernetes_namespace_id = :namespaceId " +
+            "AND created_at < :assignmentProtectionCutoff", nativeQuery = true)
+    void deleteAppServiceAssociations(@Param("namespaceId") Long namespaceId,
+                                      @Param("assignmentProtectionCutoff") OffsetDateTime assignmentProtectionCutoff);
 
     @Modifying
     @Query(value = "INSERT INTO kubernetes_namespace_has_appservices (kubernetes_namespace_id, appservice_id) " +
@@ -204,9 +208,12 @@ public interface KubernetesNamespaceRepository extends JpaRepository<KubernetesN
     @Modifying
     @Query(value = "DELETE FROM kubernetes_namespace_has_appservices knha " +
             "WHERE knha.kubernetes_namespace_id = :namespaceId " +
+            "AND knha.created_at < :assignmentProtectionCutoff " +
             "AND knha.appservice_id NOT IN (" +
             "    SELECT a.id FROM appservice a " +
             "    WHERE a.number IN :appServiceNumbers" +
             ")", nativeQuery = true)
-    void deleteObsoleteAppServiceAssociations(@Param("namespaceId") Long namespaceId, @Param("appServiceNumbers") List<String> appServiceNumbers);
+    void deleteObsoleteAppServiceAssociations(@Param("namespaceId") Long namespaceId,
+                                              @Param("appServiceNumbers") List<String> appServiceNumbers,
+                                              @Param("assignmentProtectionCutoff") OffsetDateTime assignmentProtectionCutoff);
 }

@@ -59,3 +59,9 @@ export const enum STATUS_INDICATORS {
   WARNING = "warning",
   ERROR = "error",
 }
+
+/**
+ * Default interval (in milliseconds) for automatically reloading
+ * history lists and detail views (1 minute).
+ */
+export const AUTO_REFRESH_INTERVAL_MS = 60_000;

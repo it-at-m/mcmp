@@ -20,14 +20,14 @@
 <script setup lang="ts">
 import type JobList from "@/types/JobList.ts";
 
-import { onMounted, onUnmounted, provide, ref, watch } from "vue";
+import { onMounted, provide, ref, watch } from "vue";
 
 import jobService from "@/api/jobService";
 import CommonHistory from "@/components/common/CommonHistory.vue";
+import { useAutoRefresh } from "@/composables/useAutoRefresh";
 
 const history = ref<JobList[]>([]);
 const loading = ref(false);
-const refreshInterval = ref<ReturnType<typeof setInterval> | null>(null);
 const totalItems = ref(0);
 
 const currentPage = ref(1);
@@ -47,14 +47,17 @@ const emit = defineEmits<{
   getNotification: [];
 }>();
 
+const { start: startAutoRefresh } = useAutoRefresh(() => {
+  // Keep the existing dialog guard: never refresh underneath an open dialog
+  if (hasOpenDialog.value) return;
+  fetchHistory();
+  resetNotification();
+});
+
 onMounted(() => {
   fetchHistory();
   startAutoRefresh();
   resetNotification();
-});
-
-onUnmounted(() => {
-  stopAutoRefresh();
 });
 
 watch([currentPage, itemsPerPage], () => {
@@ -86,26 +89,6 @@ function onSort(sort: { by: string; desc: boolean }) {
   sortBy.value = sort.by;
   sortDesc.value = sort.desc;
   fetchHistory();
-}
-
-function startAutoRefresh() {
-  if (refreshInterval.value) {
-    clearInterval(refreshInterval.value);
-  }
-
-  refreshInterval.value = setInterval(() => {
-    if (!hasOpenDialog.value) {
-      fetchHistory();
-      resetNotification();
-    }
-  }, 60000);
-}
-
-function stopAutoRefresh() {
-  if (refreshInterval.value) {
-    clearInterval(refreshInterval.value);
-    refreshInterval.value = null;
-  }
 }
 
 const headers = ref([

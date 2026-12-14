@@ -172,7 +172,7 @@ import {
   mdiPencil,
   mdiPlus,
 } from "@mdi/js";
-import { computed, onUnmounted, provide, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, provide, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
 import appserviceService from "@/api/appserviceService";
@@ -190,6 +190,7 @@ import CollapseAllCardsButton from "@/components/common/CollapseAllCardsButton.v
 import CommonAlert from "@/components/common/CommonAlert.vue";
 import DetailPageHeader from "@/components/common/DetailPageHeader.vue";
 import ActionButton from "@/components/Server/ActionButtons/ActionButton.vue";
+import { useAutoRefresh } from "@/composables/useAutoRefresh";
 import { useCollapsibleCards } from "@/composables/useCollapsibleCards";
 import { useScrollRestoration } from "@/composables/useScrollRestoration";
 import { useTabQuerySync } from "@/composables/useTabQuerySync";
@@ -397,6 +398,35 @@ function onHistoryFilters(filters: HistoryFilters) {
   currentPage.value = 1;
   void fetchHistory();
 }
+
+/**
+ * Silent refresh used by the auto refresh timer (analogous to
+ * ServerView.refreshServerData): reloads the selected appservice and,
+ * if the history tab is active, its job list.
+ */
+async function refreshAppserviceData() {
+  const appserviceId = selectedAppservice.value?.id;
+  if (!appserviceId || notFound.value || hasOpenDialog.value) return;
+
+  try {
+    const res = await appserviceService.getAppservice(ref(false), appserviceId);
+    if (res?.id) selectedAppservice.value = res;
+  } catch (error) {
+    console.debug("Auto refresh of appservice details failed:", error);
+  }
+
+  if (tabAppservices.value === "History") {
+    void fetchHistory(true);
+  }
+}
+
+const { start: startAutoRefresh } = useAutoRefresh(() =>
+  refreshAppserviceData()
+);
+
+onMounted(() => {
+  startAutoRefresh();
+});
 
 function startResize(event: MouseEvent | TouchEvent) {
   isResizing.value = true;

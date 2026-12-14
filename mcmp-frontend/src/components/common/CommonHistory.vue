@@ -91,7 +91,7 @@
                       >
                     </div>
                     <div class="detail-row">
-                      <span class="detail-label">Job ID:</span>
+                      <span class="detail-label">MCMP Job ID:</span>
                       <span class="detail-value">{{ item.id }}</span>
                     </div>
                     <div class="detail-row">
@@ -129,7 +129,9 @@
                       class="detail-row"
                     >
                       <span class="detail-label">Durchgeführt von:</span>
-                      <span class="detail-value">{{ item.userName }}</span>
+                      <span class="detail-value"
+                        >{{ item.userName }} ({{ item.userDepartment }})</span
+                      >
                     </div>
                     <div
                       v-if="item.serverId"
@@ -137,7 +139,7 @@
                     >
                       <span class="detail-label">Server:</span>
                       <span class="detail-value">
-                        <a :href="`/#/server/${item.serverId}`">
+                        <a :href="serverHref(item.serverId)">
                           {{ item.serverName }}
                         </a>
                       </span>
@@ -148,12 +150,12 @@
                     >
                       <span class="detail-label">Anwendungsservice:</span>
                       <span class="detail-value">
-                        <a :href="`/#/appservice/${item.appServiceId}`">
+                        <a :href="appserviceHref(item.appServiceId)">
                           {{ item.appServiceName }}
                         </a>
                       </span>
                     </div>
-                    <!-- Incidents Tabelle -->
+                    <!-- Incidents table -->
                     <div
                       v-if="jobIncidents[item.id]?.length"
                       class="detail-row"
@@ -216,7 +218,7 @@
                   </div>
                 </common-card>
 
-                <!-- ServiceNow Bereich -->
+                <!-- ServiceNow section -->
                 <common-card
                   v-if="item.changeRequired"
                   title="ServiceNow"
@@ -280,7 +282,7 @@
                   </div>
                 </common-card>
 
-                <!-- AWX Bereich -->
+                <!-- AWX section -->
                 <common-card
                   v-if="item.awxJobEnabled"
                   title="AWX"
@@ -364,7 +366,7 @@
                     </div>
                   </div>
 
-                  <!-- Alle AWX-Jobs -->
+                  <!-- All AWX jobs -->
                   <div class="mt-1">
                     <v-data-table
                       :headers="awxJobHeaders"
@@ -393,17 +395,6 @@
                       <template #item.awxJobStatus="{ item: awxJob }">
                         <job-status-icon :status="awxJob.awxJobStatus" />
                       </template>
-                      <template #item.awxTemplateLink="{ item: awxJob }">
-                        <a
-                          v-if="awxJob.awxTemplateLink"
-                          :href="awxJob.awxTemplateLink"
-                          target="_blank"
-                          rel="noopener noreferrer"
-                        >
-                          {{ awxJob.awxTemplateName }}
-                        </a>
-                        <span v-else>{{ awxJob.awxTemplateName }}</span>
-                      </template>
                       <template #item.awxStartDate="{ item: awxJob }">
                         {{ formatToBerlinDateTime(awxJob.awxStartDate) }}
                       </template>
@@ -420,17 +411,8 @@
                         <tr>
                           <td :colspan="awxColumns.length">
                             <div class="pa-4 node-details-expanded">
-                              <div
-                                v-if="awxJob.awxJobName"
-                                class="detail-row"
-                              >
-                                <span class="detail-label">AWX Job Name:</span>
-                                <span class="detail-value">{{
-                                  awxJob.awxJobName
-                                }}</span>
-                              </div>
                               <div class="detail-row">
-                                <span class="detail-label">Job:</span>
+                                <span class="detail-label">Job ID:</span>
                                 <span class="detail-value links">
                                   <a
                                     v-if="awxJob.awxJobLink"
@@ -444,7 +426,7 @@
                                 </span>
                               </div>
                               <div class="detail-row">
-                                <span class="detail-label">Template:</span>
+                                <span class="detail-label">Template Name:</span>
                                 <span class="detail-value links">
                                   <a
                                     v-if="awxJob.awxTemplateLink"
@@ -547,7 +529,7 @@
                               </div>
                             </div>
 
-                            <!-- Nodes dieses AWX-Jobs -->
+                            <!-- Nodes of this AWX job -->
                             <div
                               v-if="awxJob.awxNodes?.length"
                               class="mt-1 node-table-indent"
@@ -904,7 +886,7 @@
                   </div>
                 </common-card>
 
-                <!-- Discovery Bereich -->
+                <!-- Discovery section -->
                 <common-card
                   v-if="item.taggingAction"
                   title="Discovery"
@@ -974,7 +956,7 @@
                   </div>
                 </common-card>
 
-                <!-- Tagging Bereich -->
+                <!-- Tagging section -->
                 <common-card
                   v-if="item.taggingAction"
                   title="Tagging"
@@ -1130,7 +1112,7 @@ const emit = defineEmits<{
   (e: "update:sortBy", sortBy: string): void;
   (e: "update:sortDesc", sortDesc: boolean): void;
   (e: "update:sort", sort: { by: string; desc: boolean }): void;
-  (e: "refresh"): void; // Neu
+  (e: "refresh"): void;
 }>();
 
 const expanded = ref<string[]>([]);
@@ -1153,6 +1135,18 @@ watch(
   },
   { immediate: true }
 );
+
+function serverHref(serverId: number) {
+  return router.resolve({
+    path: `/server/${serverId}`,
+  }).href;
+}
+
+function appserviceHref(appserviceId: number) {
+  return router.resolve({
+    path: `/appservice/${appserviceId}`,
+  }).href;
+}
 
 function appserviceJobHref(appserviceId: number, jobId: number) {
   return router.resolve({
@@ -1215,6 +1209,8 @@ const awxJobColumnHeader = {
 
 const jobIncidents = ref<Record<number, JobIncidentSummary[]>>({});
 const incidentsLoading = ref<Record<number, boolean>>({});
+const pendingIncidentReload = new Set<number>();
+const incidentDetailsVersion = new Map<number, number>();
 
 function hasAwxJobInfo(jobId: number): boolean {
   return (jobIncidents.value[jobId] ?? []).some(
@@ -1241,27 +1237,77 @@ const sortDesc = ref<boolean>(true);
 
 const jobAwxDetails = ref<Record<number, JobAwxDetails>>({});
 const awxJobsLoading = ref<Record<number, boolean>>({});
+const pendingAwxReload = new Set<number>();
+const awxDetailsVersion = new Map<number, number>();
 
 const awxJobHeaders = [
   { title: "AWX Job", key: "awxJobId" },
   { title: "Status", key: "awxJobStatus" },
-  { title: "Template", key: "awxTemplateLink" },
   { title: "Startzeit", key: "awxStartDate" },
   { title: "Endzeit", key: "awxEndDate" },
   { title: "Laufzeit", key: "awxDuration" },
 ];
 
-function loadAwxJobs(jobId: number) {
-  if (awxJobsLoading.value[jobId] || jobAwxDetails.value[jobId]) return;
+function invalidateAwxJob(jobId: number) {
+  jobAwxDetails.value = Object.fromEntries(
+    Object.entries(jobAwxDetails.value).filter(([key]) => Number(key) !== jobId)
+  );
+
+  pendingAwxReload.delete(jobId);
+
+  awxDetailsVersion.set(jobId, (awxDetailsVersion.get(jobId) ?? 0) + 1);
+  pruneExpandedNodes();
+}
+
+/**
+ * Removes expanded-node state for AWX jobs that are no longer present in
+ * any cached AWX detail so stale expansion state does not accumulate.
+ */
+function pruneExpandedNodes() {
+  const referencedAwxJobIds = new Set<number>();
+  Object.values(jobAwxDetails.value).forEach((details) => {
+    (details.awxJobs ?? []).forEach((awxJob) => {
+      if (awxJob.id != null) referencedAwxJobIds.add(awxJob.id);
+    });
+  });
+
+  expandedNodes.value = Object.fromEntries(
+    Object.entries(expandedNodes.value).filter(([key]) =>
+      referencedAwxJobIds.has(Number(key))
+    )
+  );
+}
+
+function loadAwxJobs(jobId: number, force = false) {
+  if (awxJobsLoading.value[jobId]) {
+    // Remember the forced reload and run it once the running request settles
+    if (force) pendingAwxReload.add(jobId);
+    return;
+  }
+  if (!force && jobAwxDetails.value[jobId]) return;
   awxJobsLoading.value[jobId] = true;
+
+  const requestVersion = (awxDetailsVersion.get(jobId) ?? 0) + 1;
+  awxDetailsVersion.set(jobId, requestVersion);
+
   const fetchLoading = ref(false);
   jobService
     .getAwxJobs(fetchLoading, jobId)
     .then((details) => {
-      jobAwxDetails.value[jobId] = details;
+      // Drop responses whose cache entry was invalidated in the meantime
+      if (awxDetailsVersion.get(jobId) === requestVersion) {
+        jobAwxDetails.value[jobId] = details;
+        pruneExpandedNodes();
+      }
+    })
+    .catch((error) => {
+      console.debug("Failed to load AWX jobs:", error);
     })
     .finally(() => {
       awxJobsLoading.value[jobId] = false;
+      if (pendingAwxReload.delete(jobId)) {
+        loadAwxJobs(jobId, true);
+      }
     });
 }
 
@@ -1269,7 +1315,7 @@ watch(
   expanded,
   (newExpanded) => {
     newExpanded.forEach((id) => {
-      const numericId = typeof id === "number" ? id : parseInt(id, 10);
+      const numericId = parseInt(id, 10);
       loadAwxJobs(numericId);
 
       if (!jobIncidents.value[numericId]) {
@@ -1280,18 +1326,90 @@ watch(
   { immediate: true }
 );
 
-async function loadIncidents(jobId: number) {
+/**
+ * After a history refresh (auto refresh or refresh button) reload the detail
+ * data of all currently expanded rows. Cached details of rows that are no
+ * longer displayed, or that are displayed but collapsed, are dropped so they
+ * are fetched fresh when they are expanded again.
+ */
+function reloadExpandedDetails() {
+  const visibleIds = new Set(props.history.map((job) => job.id));
+  const expandedIds = new Set(
+    expanded.value
+      .map((id) => parseInt(id, 10))
+      .filter((id) => !Number.isNaN(id))
+  );
+
+  Object.keys(jobAwxDetails.value).forEach((key) => {
+    const id = Number(key);
+    if (!visibleIds.has(id) || !expandedIds.has(id)) {
+      invalidateAwxJob(id);
+    }
+  });
+
+  // Invalidate in-flight requests whose job got collapsed or removed
+  Object.keys(awxJobsLoading.value).forEach((key) => {
+    const id = Number(key);
+    if (
+      awxJobsLoading.value[id] &&
+      (!visibleIds.has(id) || !expandedIds.has(id))
+    ) {
+      awxDetailsVersion.set(id, (awxDetailsVersion.get(id) ?? 0) + 1);
+    }
+  });
+
+  Object.keys(jobIncidents.value).forEach((key) => {
+    const id = Number(key);
+    if (!visibleIds.has(id) || !expandedIds.has(id)) {
+      incidentDetailsVersion.set(id, (incidentDetailsVersion.get(id) ?? 0) + 1);
+      pendingIncidentReload.delete(id);
+    }
+  });
+
+  jobIncidents.value = Object.fromEntries(
+    Object.entries(jobIncidents.value).filter(([key]) => {
+      const id = Number(key);
+      return visibleIds.has(id) && expandedIds.has(id);
+    })
+  );
+
+  expandedIds.forEach((id) => {
+    if (!visibleIds.has(id)) return;
+    loadAwxJobs(id, true);
+    void loadIncidents(id, true);
+  });
+}
+
+watch(() => props.history, reloadExpandedDetails);
+
+async function loadIncidents(jobId: number, force = false) {
+  if (incidentsLoading.value[jobId]) {
+    if (force) pendingIncidentReload.add(jobId);
+    return;
+  }
+
+  const requestVersion = (incidentDetailsVersion.get(jobId) ?? 0) + 1;
+  incidentDetailsVersion.set(jobId, requestVersion);
+
   const loadingRef = ref(false);
   incidentsLoading.value[jobId] = true;
+
   try {
-    jobIncidents.value[jobId] = await jobService.getJobIncidents(
-      loadingRef,
-      jobId
-    );
+    const incidents = await jobService.getJobIncidents(loadingRef, jobId);
+
+    if (incidentDetailsVersion.get(jobId) === requestVersion) {
+      jobIncidents.value = {
+        ...jobIncidents.value,
+        [jobId]: incidents,
+      };
+    }
   } catch (error) {
-    console.debug("Fehler beim Laden der Job-Incidents:", error);
+    console.debug("Failed to load job incidents:", error);
   } finally {
     incidentsLoading.value[jobId] = false;
+    if (pendingIncidentReload.delete(jobId)) {
+      void loadIncidents(jobId, true);
+    }
   }
 }
 

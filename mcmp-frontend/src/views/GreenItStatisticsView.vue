@@ -2,8 +2,9 @@
   <v-container fluid>
     <h1 class="text-h5 mt-2">Green-IT Vergleich</h1>
     <p class="text-body-2 mt-2">
-      Auflistung von Anwendungsservices nach maximal möglicher Einsparung. Anwendungsservices mit
-      ausschließlich ausgeschalteten Servern werden separat angezeigt.
+      Auflistung von Anwendungsservices nach maximal möglicher Einsparung.
+      Anwendungsservices mit ausschließlich ausgeschalteten Servern werden
+      separat angezeigt.
     </p>
     <v-alert
       v-if="error"

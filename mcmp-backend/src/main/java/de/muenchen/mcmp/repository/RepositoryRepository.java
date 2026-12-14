@@ -171,25 +171,33 @@ public interface RepositoryRepository extends JpaRepository<Repository, Long> {
 
     @Modifying
     @Transactional
-    @Query(value = "DELETE FROM cmp.repository_has_appservices WHERE repository_id = :repositoryId", nativeQuery = true)
-    void deleteAppServiceAssociations(@Param("repositoryId") Long repositoryId);
+    @Query(value = """
+                    DELETE FROM cmp.repository_has_appservices ra
+                    WHERE ra.repository_id = :repositoryId
+                      AND ra.created_at < :assignmentProtectionCutoff
+                    """, nativeQuery = true)
+    void deleteAppServiceAssociationsOlderThan(@Param("repositoryId") Long repositoryId,
+                                               @Param("assignmentProtectionCutoff") OffsetDateTime assignmentProtectionCutoff);
 
     @Modifying
     @Transactional
     @Query(value = """
-                DELETE FROM cmp.repository_has_appservices
-                WHERE repository_id = :repositoryId
-                AND appservice_id NOT IN (SELECT id FROM cmp.appservice WHERE number IN :numbers)
-                """, nativeQuery = true)
-    void deleteObsoleteAppServiceAssociations(@Param("repositoryId") Long repositoryId, @Param("numbers") List<String> numbers);
+                    DELETE FROM cmp.repository_has_appservices ra
+                    WHERE ra.repository_id = :repositoryId
+                      AND ra.appservice_id NOT IN (SELECT id FROM cmp.appservice WHERE number IN :numbers)
+                      AND ra.created_at < :assignmentProtectionCutoff
+                    """, nativeQuery = true)
+    void deleteObsoleteAppServiceAssociations(@Param("repositoryId") Long repositoryId,
+                                              @Param("numbers") List<String> numbers,
+                                              @Param("assignmentProtectionCutoff") OffsetDateTime assignmentProtectionCutoff);
 
     @Modifying
     @Transactional
     @Query(value = """
-                INSERT INTO cmp.repository_has_appservices (repository_id, appservice_id)
-                SELECT :repositoryId, id FROM cmp.appservice WHERE number IN :numbers
-                ON CONFLICT DO NOTHING
-                """, nativeQuery = true)
+                    INSERT INTO cmp.repository_has_appservices (repository_id, appservice_id)
+                    SELECT :repositoryId, id FROM cmp.appservice WHERE number IN :numbers
+                    ON CONFLICT DO NOTHING
+                    """, nativeQuery = true)
     void addAppServiceAssociations(@Param("repositoryId") Long repositoryId, @Param("numbers") List<String> numbers);
 
     @Query("SELECT DISTINCT r FROM Repository r LEFT JOIN FETCH r.appservices")
@@ -415,5 +423,4 @@ public interface RepositoryRepository extends JpaRepository<Repository, Long> {
           AND ufr.user_id = (SELECT u.id FROM cmp.user u WHERE u.username = :username)
     """, nativeQuery = true)
     void removeRepositoryFromFavorites(@Param("repositoryId") Long repositoryId, @Param("username") String username);
-
 }

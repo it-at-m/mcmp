@@ -84,6 +84,8 @@ public interface JobListBasic {
 
     String getUserName();
 
+    String getUserDepartment();
+
     String getAwxJobErrorMessage();
 
     String getAwxJobArtifacts();

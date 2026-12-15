@@ -46,6 +46,7 @@
     show-actions
     :submit-activated="validated"
     :show-change-warning="true"
+    :change-warning-additional-hint="confirmDialogWarning"
     :check-for-enabled-actions="action"
     @dialog-confirm="onDialogConfirm"
     @dialog-cancel="onDialogCancel"
@@ -103,9 +104,6 @@
       </div>
     </common-alert>
 
-    <br />
-    {{ confirmDialogText || "Wollen sie die Aktion ausführen?" }}
-    <br />
     <v-form ref="form">
       <v-checkbox
         v-model="schedule"
@@ -133,6 +131,9 @@
     >
       hier
     </a>
+    <div class="mt-3">
+      {{ confirmDialogText || "Wollen sie die Aktion ausführen?" }}
+    </div>
   </common-dialog>
 
   <dialog-extra-sure
@@ -141,6 +142,7 @@
     :title="confirmDialogTitle || 'Bestätigen sie die Aktion'"
     :text="confirmDialogText || 'Wollen sie die Aktion ausführen?'"
     :hint="confirmDialogHint"
+    :warning="confirmDialogWarning"
     :checkbox-text="extraSureCheckboxText || 'Ich bin mir sicher.'"
     :icon="icon"
     @do="onExtraSureDialogConfirm"
@@ -174,6 +176,7 @@ const props = defineProps<{
   confirmDialogText?: string;
   confirmDialogLink?: string;
   confirmDialogHint?: string;
+  confirmDialogWarning?: string;
   useExtraSureDialog?: boolean;
   extraSureCheckboxText?: string;
   // batch support

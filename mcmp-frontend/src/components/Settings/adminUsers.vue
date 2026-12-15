@@ -1,4 +1,146 @@
 <template>
+  <common-card
+    title="Rechte/Rollen"
+    :is-default-expanded="false"
+  >
+    <v-table>
+      <thead>
+        <tr>
+          <th scope="col">Rolle</th>
+          <th scope="col">Beschreibung</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th
+            scope="row"
+            class="text-start text-no-wrap"
+          >
+            ROLE_ADMIN
+          </th>
+          <td class="py-3">
+            Administration und privilegierte Funktionen. Volle globale
+            Funktionen der MCMP inkl. Admin-Bereich. Adminrolle kann durch
+            Admins erteilt werden, alle nachfolgenden Rollen sind nicht frei
+            zugänglich bzw. werden durch Organisationszugehörigkeit automatisch vergeben.
+          </td>
+        </tr>
+        <tr>
+          <th
+            scope="row"
+            class="text-start text-no-wrap"
+          >
+            ROLE_USER
+          </th>
+          <td class="py-3">
+            Grundrolle; Zugriff auf zugeordnete Ressourcen abhängig von
+            Anwendungsservices
+          </td>
+        </tr>
+        <tr>
+          <th
+            scope="row"
+            class="text-start text-no-wrap"
+          >
+            ROLE_OPERATOR
+          </th>
+          <td class="py-3">
+            ITM-IBS4 Lesezugriff auf alle, Schreibzugriff nur auf eigene
+            Systeme.
+          </td>
+        </tr>
+        <tr>
+          <th
+            scope="row"
+            class="text-start text-no-wrap"
+          >
+            ROLE_LINUX
+          </th>
+          <td class="py-3">
+            ITM-IBS48 voller Zugriff auf als Linux gekennzeichnete Server
+          </td>
+        </tr>
+        <tr>
+          <th
+            scope="row"
+            class="text-start text-no-wrap"
+          >
+            ROLE_WINDOWS
+          </th>
+          <td class="py-3">
+            ITM-IBS49 voller Zugriff auf als Windows gekennzeichnete Server
+          </td>
+        </tr>
+        <tr>
+          <th
+            scope="row"
+            class="text-start text-no-wrap"
+          >
+            ROLE_ORACLE
+          </th>
+          <td class="py-3">
+            ITM-IBS45 voller Zugriff auf entsprechend gekennzeichnete Server (OracleDBs)
+          </td>
+        </tr>
+        <tr>
+          <th
+            scope="row"
+            class="text-start text-no-wrap"
+          >
+            ROLE_NON-ORACLE
+          </th>
+          <td class="py-3">
+            ITM-IBS46 voller Zugriff auf entsprechend gekennzeichnete Server (nonOracleDBs)
+          </td>
+        </tr>
+        <tr>
+          <th
+            scope="row"
+            class="text-start text-no-wrap"
+          >
+            ROLE_NETWORK
+          </th>
+          <td class="py-3">
+            ITM-IBS341 Netzwerkfunktionen und erweiterte Sichtrechte
+          </td>
+        </tr>
+        <tr>
+          <th
+            scope="row"
+            class="text-start text-no-wrap"
+          >
+            ROLE_SECURITY
+          </th>
+          <td class="py-3">
+            ITM-IBS72 Erweiterte Sichtrechte, z. B. bei Servern
+          </td>
+        </tr>
+        <tr>
+          <th
+            scope="row"
+            class="text-start text-no-wrap"
+          >
+            ROLE_STORAGE
+          </th>
+          <td class="py-3">
+            ITM-IBS43 Berechtigungen im Storage-Bereich + globale Rechte auf
+            Snapshotfunktion
+          </td>
+        </tr>
+        <tr>
+          <th
+            scope="row"
+            class="text-start text-no-wrap"
+          >
+            ROLE_LOADBALANCER
+          </th>
+          <td class="py-3">
+            ITM-IBS342 Erweiterte Berechtigungen im Loadbalancer-Bereich
+          </td>
+        </tr>
+      </tbody>
+    </v-table>
+  </common-card>
   <common-card title="Adminbenutzer">
     <template #toolbar-actions>
       <v-btn

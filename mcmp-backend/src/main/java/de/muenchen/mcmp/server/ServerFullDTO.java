@@ -13,7 +13,7 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 
-@Builder
+@Builder(toBuilder = true)
 public record ServerFullDTO(
         Long id,
         Cloud cloud,
@@ -113,6 +113,7 @@ public record ServerFullDTO(
         String patchnightChangeSysId,
         Boolean locked,
         Boolean canEdit,
+        Boolean canManageSnapshots,
         List<AppserviceNameAndSysIdDTO> appservices,
         Boolean maintenanceMode,
         OffsetDateTime maintenanceModeExpiresAt,

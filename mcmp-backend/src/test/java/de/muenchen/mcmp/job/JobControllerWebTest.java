@@ -141,6 +141,44 @@ class JobControllerWebTest {
     private static final String VALID_RHEL10_FQDN = """
             {"prefix":"","serverType":"lx","application":"test","domain":"srv.muenchen.de","customNumber":1}""";
 
+    @Test
+    @WithMockUser(authorities = {"ROLE_STORAGE", "ROLE_OPERATOR"})
+    void storageRole_canManageVmSnapshotsWithoutGeneralEditPermission() throws Exception {
+        when(serverService.canStorageManageSnapshots(SERVER_ID)).thenReturn(true);
+        final Cloud cloud = new Cloud();
+        cloud.setCloudType(CloudType.PROXMOX);
+        when(serverService.getServerById(SERVER_ID)).thenReturn(ServerFullDTO.builder().cloud(cloud).build());
+
+        mockMvc.perform(post("/job/create/CREATE_SNAPSHOT").param("serverId", String.valueOf(SERVER_ID))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"duration\":2}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/job/create/DELETE_SNAPSHOT").param("serverId", String.valueOf(SERVER_ID))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"snapshotName\":\"snap1\"}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/job/create/REVERT_SNAPSHOT").param("serverId", String.valueOf(SERVER_ID))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"snapshotName\":\"snap1\"}"))
+                .andExpect(status().isOk());
+
+        verify(jobService).createSnapshot(SERVER_ID, 48, "", true, "CREATE_SNAPSHOT");
+        verify(jobService).deleteSnapshot(SERVER_ID, null, "snap1", "DELETE_SNAPSHOT");
+        verify(jobService).revertSnapshot(SERVER_ID, null, "snap1", "REVERT_SNAPSHOT");
+
+        mockMvc.perform(post("/job/create/START_SERVER").param("serverId", String.valueOf(SERVER_ID))
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    @WithMockUser(authorities = {"ROLE_STORAGE", "ROLE_OPERATOR"})
+    void snapshotJobs_areRejectedWhenStorageSnapshotPermissionIsDenied() throws Exception {
+        for (final String job : List.of("CREATE_SNAPSHOT", "DELETE_SNAPSHOT", "REVERT_SNAPSHOT")) {
+            mockMvc.perform(post("/job/create/" + job).param("serverId", String.valueOf(SERVER_ID))
+                            .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                    .andExpect(status().isForbidden());
+        }
+        verifyNoInteractions(jobService);
+    }
+
     private void stubRhel10AppserviceAndNetworkChecksPass() {
         when(appserviceService.getVisibleAppservice(APPSERVICE_ID)).thenReturn(
                 new AppserviceDTO(APPSERVICE_ID, "AWX-TEST", "SNSVC0001", null, "Standard", null,

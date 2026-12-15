@@ -339,6 +339,7 @@ public interface ServerRepository extends JpaRepository<Server, Long> {
             GROUP BY s.id , s.role_linux, s.role_windows
             HAVING
                 COUNT(sa.server_id) = 1
+                OR :hasStorageSnapshotRole
                 OR (
                     COUNT(sa.server_id) <> 1
                     AND (
@@ -350,6 +351,7 @@ public interface ServerRepository extends JpaRepository<Server, Long> {
             )
             AND (
                 :isAdmin
+                OR :hasStorageSnapshotRole
                 OR EXISTS (
                   SELECT 1
                   FROM srv s
@@ -379,6 +381,7 @@ public interface ServerRepository extends JpaRepository<Server, Long> {
                               @Param("hasWindowsRole") boolean hasWindowsRole,
                               @Param("hasOracleRole") boolean hasOracleRole,
                               @Param("hasNonOracleRole") boolean hasNonOracleRole,
+                              @Param("hasStorageSnapshotRole") boolean hasStorageSnapshotRole,
                               @Param("isMaintenanceMode") boolean isMaintenanceMode);
 
     @Query(value = """

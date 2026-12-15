@@ -485,7 +485,7 @@ public class JobController {
     @PostMapping("/create/" + CREATE_SNAPSHOT)
     public void vmwareCreateSnapshot(@RequestParam(name = "serverId") final Long serverId,
                                      @RequestBody final Map<String, Object> awxExtraVars){
-        if (!serverService.canUserEditServer(serverId)) {
+        if (!serverService.canUserEditServer(serverId) && !serverService.canStorageManageSnapshots(serverId)) {
             logTriedToCreateJob(CREATE_SNAPSHOT, serverId);
             throw new AccessDeniedException("You are not allowed to create a job for this server.");
         }
@@ -523,7 +523,7 @@ public class JobController {
     @PostMapping("/create/" + DELETE_SNAPSHOT)
     public void vmwareDeleteSnapshot(@RequestParam(name = "serverId") final Long serverId,
                                      @RequestBody final Map<String, Object> awxExtraVars) {
-        if (!serverService.canUserEditServer(serverId)) {
+        if (!serverService.canUserEditServer(serverId) && !serverService.canStorageManageSnapshots(serverId)) {
             logTriedToCreateJob(DELETE_SNAPSHOT, serverId);
             throw new AccessDeniedException("You are not allowed to create a job for this server.");
         }
@@ -542,7 +542,7 @@ public class JobController {
             throw new MissingFormatArgumentException("Snapshot Name must be provided.");
         }
 
-        long snapshotId = snapshotIdObj != null ? Long.parseLong(snapshotIdObj.toString()) : null;
+        Long snapshotId = snapshotIdObj != null ? Long.parseLong(snapshotIdObj.toString()) : null;
         String snapshotName = snapshotNameObj != null ? snapshotNameObj.toString() : null;
 
         logCreatedJob(DELETE_SNAPSHOT, serverId);
@@ -552,7 +552,7 @@ public class JobController {
     @PostMapping("/create/" + REVERT_SNAPSHOT)
     public void vmwareRevertSnapshot(@RequestParam(name = "serverId") final Long serverId,
                                      @RequestBody final Map<String, Object> awxExtraVars) {
-        if (!serverService.canUserEditServer(serverId)) {
+        if (!serverService.canUserEditServer(serverId) && !serverService.canStorageManageSnapshots(serverId)) {
             logTriedToCreateJob(REVERT_SNAPSHOT, serverId);
             throw new AccessDeniedException("You are not allowed to create a job for this server.");
         }
@@ -571,7 +571,7 @@ public class JobController {
             throw new MissingFormatArgumentException("Snapshot Name must be provided.");
         }
 
-        long snapshotId = snapshotIdObj != null ? Long.parseLong(snapshotIdObj.toString()) : null;
+        Long snapshotId = snapshotIdObj != null ? Long.parseLong(snapshotIdObj.toString()) : null;
         String snapshotName = snapshotNameObj != null ? snapshotNameObj.toString() : null;
 
         logCreatedJob(REVERT_SNAPSHOT, serverId);

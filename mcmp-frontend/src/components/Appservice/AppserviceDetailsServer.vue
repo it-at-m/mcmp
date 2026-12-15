@@ -425,6 +425,7 @@ import WinWartungsModusBatchMenu from "@/components/Server/ActionButtons/WinWart
 import AddSnapshot from "@/components/Server/AddSnapshot.vue";
 import OsCell from "@/components/Server/OsCell.vue";
 import { useFormatter } from "@/composables/formatter.ts";
+import { useAppStore } from "@/stores/app";
 import { useUserStore } from "@/stores/user.ts";
 import { oracleBackupWarning } from "@/util/oracleBackupWarning";
 
@@ -433,6 +434,7 @@ const props = defineProps<{
 }>();
 
 const formatter = useFormatter();
+const appStore = useAppStore();
 const userStore = useUserStore();
 
 const isOperator = computed(() =>
@@ -619,6 +621,7 @@ const allSelectedDataLoaded = () =>
 interface ServerEligibility {
   serverKind?: string;
   canEdit?: boolean;
+  canManageSnapshots?: boolean;
   managed?: boolean;
   locked?: boolean;
   roleLinux?: boolean;
@@ -647,14 +650,19 @@ const allSelectedPass = (
 const isVmwareOrProxmox = (s: ServerEligibility) =>
   s.cloud?.cloudType === "VMWARE" || s.cloud?.cloudType === "PROXMOX";
 
-const allSelectedServersEligibleForSnapshot = computed(() =>
-  allSelectedPass((s, id) => {
-    if (String(s.serverKind).toUpperCase() !== "VIRTUAL") return false;
-    if (!s.canEdit) return false;
-    const cached = snapshotCountCache.value.get(Number(id));
-    if (cached == null) return false;
-    return cached === 0;
-  })
+const allSelectedServersEligibleForSnapshot = computed(
+  () =>
+    !appStore.isReadOnly &&
+    !appStore.isLocked &&
+    serversForBatch.value.length === selectedServers.value.length &&
+    allSelectedPass((s, id) => {
+      if (String(s.serverKind).toUpperCase() !== "VIRTUAL") return false;
+      if (!isVmwareOrProxmox(s) || s.locked) return false;
+      if (!(s.canManageSnapshots ?? s.canEdit)) return false;
+      const cached = snapshotCountCache.value.get(Number(id));
+      if (cached == null) return false;
+      return cached === 0;
+    })
 );
 
 const allSelectedServersEligibleForRoot = computed(() =>
@@ -721,7 +729,7 @@ const snapshotDisabledTooltip = computed(() => {
   ) {
     return "Serverdaten werden geladen. Bitte warten.";
   }
-  return "Nur auf virtuellen Servern mit Bestellberechtigung und ohne bestehenden Snapshot können Snapshots erstellt werden.";
+  return "Nur auf nicht gesperrten VMware-/Proxmox-Servern mit Snapshot-Berechtigung und ohne bestehenden Snapshot können Snapshots erstellt werden.";
 });
 
 const downtimeDisabledTooltip = computed(() => {

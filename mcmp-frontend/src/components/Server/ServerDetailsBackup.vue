@@ -24,7 +24,7 @@
     <template #toolbar-actions>
       <add-snapshot
         v-if="
-          selectedServer.canEdit &&
+          canManageSnapshots &&
           !selectedServer.locked &&
           (selectedServer.cloud?.cloudType == 'VMWARE' ||
             selectedServer.cloud?.cloudType == 'PROXMOX')
@@ -54,7 +54,7 @@
       </template>
       <template #item.edit="{ item }">
         <delete-revert-snapshot
-          v-if="!props.selectedServer.locked"
+          v-if="canManageSnapshots && !props.selectedServer.locked"
           :snapshot="item"
           action="revert"
           :job-to-call="
@@ -63,7 +63,7 @@
           @save="revertSnapshot(item)"
         />
         <delete-revert-snapshot
-          v-if="!props.selectedServer.locked"
+          v-if="canManageSnapshots && !props.selectedServer.locked"
           :snapshot="item"
           action="delete"
           :job-to-call="
@@ -227,6 +227,7 @@ import AddSnapshot from "@/components/Server/AddSnapshot.vue";
 import AddBackup from "@/components/Server/Backup/AddBackup.vue";
 import DeleteRevertSnapshot from "@/components/Server/DeleteRevertSnapshot.vue";
 import { useFormatter } from "@/composables/formatter.js";
+import { useAppStore } from "@/stores/app";
 import Server from "@/types/Server";
 
 const props = defineProps<{
@@ -243,6 +244,13 @@ defineEmits<{
 const selectedTypes = ref<string[]>([]);
 const jobLoading = ref(false);
 const formatter = useFormatter();
+const appStore = useAppStore();
+const canManageSnapshots = computed(
+  () =>
+    !appStore.isReadOnly &&
+    !appStore.isLocked &&
+    (props.selectedServer.canManageSnapshots ?? props.selectedServer.canEdit)
+);
 
 // Paginierungszustand beibehalten
 const currentPage = ref(1);

@@ -10,17 +10,8 @@
     <a style="color: rgb(var(--v-theme-text))">
       <slot />
       <div v-if="isSnowChange">
-        <template v-if="snowChangeAdditionalHint">
-          <h4>Hinweise:</h4>
-          <ul class="pl-4">
-            <li>Bei dieser Aktion wird ein Change in ServiceNow erstellt.</li>
-            <li>{{ snowChangeAdditionalHint }}</li>
-          </ul>
-        </template>
-        <template v-else>
-          <h4>Hinweis:</h4>
-          Bei dieser Aktion wird ein Change in ServiceNow erstellt.
-        </template>
+        <h4>Hinweis:</h4>
+        Bei dieser Aktion wird ein Change in ServiceNow erstellt.
       </div>
     </a>
   </v-alert>
@@ -32,6 +23,5 @@ const props = defineProps<{
   color?: string;
   type?: "info" | "warning" | "error" | "success";
   isSnowChange?: boolean;
-  snowChangeAdditionalHint?: string;
 }>();
 </script>

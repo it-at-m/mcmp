@@ -183,11 +183,6 @@
             confirm-dialog-title="Server abbauen"
             confirm-dialog-text="Wollen Sie die ausgewählten Server wirklich abbauen?"
             confirm-dialog-hint="Hinweis: Shares/Netzlaufwerke welche mit dem Abbau dieser Server verwaist sind werden automatisch mit abgebaut."
-            :confirm-dialog-warning="
-              serversForBatch.some((server) => server.dbOracle)
-                ? oracleBackupWarning
-                : undefined
-            "
             use-extra-sure-dialog
             extra-sure-checkbox-text="Ich bin mir sicher."
             @change="onBatchOrderCompleteDone"
@@ -427,7 +422,6 @@ import OsCell from "@/components/Server/OsCell.vue";
 import { useFormatter } from "@/composables/formatter.ts";
 import { useAppStore } from "@/stores/app";
 import { useUserStore } from "@/stores/user.ts";
-import { oracleBackupWarning } from "@/util/oracleBackupWarning";
 
 const props = defineProps<{
   selectedAppservice: Appservice | null;
@@ -699,15 +693,11 @@ const allSelectedServersEligibleToRestart = computed(() =>
   )
 );
 
-const allSelectedServersEligibleToDelete = computed(
-  () =>
-    serversForBatch.value.length === selectedServers.value.length &&
-    allSelectedPass((s) => {
-      const hasValidOsRole = !!s.roleLinux || !!s.roleWindows;
-      return (
-        !!s.canEdit && !!s.managed && hasValidOsRole && isVmwareOrProxmox(s)
-      );
-    })
+const allSelectedServersEligibleToDelete = computed(() =>
+  allSelectedPass((s) => {
+    const hasValidOsRole = !!s.roleLinux || !!s.roleWindows;
+    return !!s.canEdit && !!s.managed && hasValidOsRole && isVmwareOrProxmox(s);
+  })
 );
 
 const allSelectedServersEligibleForDowntime = computed(() =>

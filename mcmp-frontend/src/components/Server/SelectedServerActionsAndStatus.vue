@@ -135,9 +135,6 @@
         show-confirm-dialog
         confirm-dialog-title="Server abbauen"
         confirm-dialog-hint="Hinweis: Shares/Netzlaufwerke welche mit dem Abbau dieses Servers verwaist sind werden automatisch mit abgebaut."
-        :confirm-dialog-warning="
-          selectedServer.dbOracle ? oracleBackupWarning : undefined
-        "
         use-extra-sure-dialog
         extra-sure-checkbox-text="Ich bin mir sicher."
       />
@@ -158,9 +155,6 @@
         show-confirm-dialog
         confirm-dialog-title="Server abbauen"
         confirm-dialog-hint="Hinweis: Shares/Netzlaufwerke welche mit dem Abbau dieses Servers verwaist sind werden automatisch mit abgebaut."
-        :confirm-dialog-warning="
-          selectedServer.dbOracle ? oracleBackupWarning : undefined
-        "
         use-extra-sure-dialog
         extra-sure-checkbox-text="Ich bin mir sicher."
       />
@@ -314,7 +308,6 @@ import WinWartungsModusMenu from "@/components/Server/ActionButtons/WinWartungsM
 import { useAppStore } from "@/stores/app";
 import { useUserStore } from "@/stores/user.ts";
 import { toDateAndTimeString } from "@/util/formatter";
-import { oracleBackupWarning } from "@/util/oracleBackupWarning";
 
 const props = defineProps<{
   selectedServer: Server;

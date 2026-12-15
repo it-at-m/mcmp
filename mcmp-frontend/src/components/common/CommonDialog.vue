@@ -49,6 +49,7 @@
         <common-alert
           v-if="showChangeWarning"
           is-snow-change
+          :snow-change-additional-hint="changeWarningAdditionalHint"
         />
         <br />
         <slot />
@@ -201,6 +202,7 @@ const props = withDefaults(
     maxWidth?: number | string;
     submitActivated: boolean;
     showChangeWarning?: boolean;
+    changeWarningAdditionalHint?: string;
     checkForEnabledActions?: string[];
     closeAncestorMenusOnOpen?: boolean;
   }>(),
@@ -209,6 +211,7 @@ const props = withDefaults(
     icon: undefined,
     color: undefined,
     maxWidth: undefined,
+    changeWarningAdditionalHint: undefined,
     checkForEnabledActions: undefined,
     closeAncestorMenusOnOpen: true,
   }

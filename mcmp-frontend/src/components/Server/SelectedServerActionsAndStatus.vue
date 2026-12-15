@@ -44,6 +44,10 @@
           show-confirm-dialog
           confirm-dialog-title="VM Stoppen"
           confirm-dialog-text="Wollen Sie diese VM wirklich stoppen?"
+          :confirm-dialog-warning="
+            selectedServer.dbOracle ? oracleBackupWarning : undefined
+          "
+          confirm-text-at-bottom
           use-extra-sure-dialog
           extra-sure-checkbox-text="Mir ist bewusst, dass durch das Stoppen der VM eine Serviceunterbrechung entsteht."
         />
@@ -308,6 +312,7 @@ import WinWartungsModusMenu from "@/components/Server/ActionButtons/WinWartungsM
 import { useAppStore } from "@/stores/app";
 import { useUserStore } from "@/stores/user.ts";
 import { toDateAndTimeString } from "@/util/formatter";
+import { oracleBackupWarning } from "@/util/oracleBackupWarning";
 
 const props = defineProps<{
   selectedServer: Server;

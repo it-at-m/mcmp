@@ -964,6 +964,60 @@ class JobControllerWebTest {
     }
 
     @Test
+    void paketshopRepoDelete_mountedRepository_isBlocked() throws Exception {
+        stubPaketshopRepository(false, 1, true);
+        when(repositoryService.findMountedRepositoryNames(List.of(REPO_ID))).thenReturn(List.of("my-repo-test"));
+
+        mockMvc.perform(post("/job/create/PAKETSHOP_REPO_DELETE")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"my-repo-test\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("my-repo-test")));
+        verifyNoInteractions(jobService);
+    }
+
+    @Test
+    void paketshopRepoDelete_batchWithMountedRepository_doesNotCreateAnyJob() throws Exception {
+        stubPaketshopRepository(false, 1, true);
+        Repository other = new Repository();
+        other.setId(REPO_ID + 1);
+        other.setName("other-test");
+        other.setLockStatus(RepositoryLockStatus.OPEN);
+        other.setAppservices(new LinkedHashSet<>(Set.of(new Appservice())));
+        when(repositoryService.findByNameWithAppservices("other-test")).thenReturn(Optional.of(other));
+        when(repositoryService.canUserEditRepository(REPO_ID + 1)).thenReturn(true);
+        when(repositoryService.findMountedRepositoryNames(List.of(REPO_ID, REPO_ID + 1))).thenReturn(List.of("other-test"));
+
+        mockMvc.perform(post("/job/create/PAKETSHOP_REPO_DELETE")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"names\":[\"my-repo-test\",\"other-test\"]}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("other-test")));
+        verifyNoInteractions(jobService);
+    }
+
+    @Test
+    void paketshopRepoDelete_batchWithoutMounts_createsJobsTogether() throws Exception {
+        stubPaketshopRepository(false, 1, true);
+        Repository other = new Repository();
+        other.setId(REPO_ID + 1);
+        other.setName("other-test");
+        other.setLockStatus(RepositoryLockStatus.OPEN);
+        other.setAppservices(new LinkedHashSet<>(Set.of(new Appservice())));
+        when(repositoryService.findByNameWithAppservices("other-test")).thenReturn(Optional.of(other));
+        when(repositoryService.canUserEditRepository(REPO_ID + 1)).thenReturn(true);
+
+        performPaketshop("PAKETSHOP_REPO_DELETE", "{\"names\":[\"my-repo-test\",\"other-test\"]}", status().isOk());
+        verify(repositoryService).findMountedRepositoryNames(List.of(REPO_ID, REPO_ID + 1));
+        verify(jobService).paketshopReposDelete(eq("PAKETSHOP_REPO_DELETE"), argThat(repos -> repos.size() == 2));
+    }
+
+    @Test
+    void paketshopRepoDelete_emptyBatch_isRejected() throws Exception {
+        performPaketshop("PAKETSHOP_REPO_DELETE", "{\"names\":[]}", status().isBadRequest());
+        verifyNoInteractions(jobService);
+    }
+
+    @Test
     void paketshopRepoAttachOwnedRepo_userCannotEditRepository_isBlocked() throws Exception {
         stubPaketshopRepository(false, 1, false);
         stubPaketshopServer(true, 1);

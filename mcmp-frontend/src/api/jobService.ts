@@ -15,6 +15,22 @@ import {
 import { getApiBase, JOB_BASE } from "@/constants";
 
 export default {
+  async startRepositoryDeleteJobs(
+    loading: Ref<boolean>,
+    names: string[]
+  ): Promise<void> {
+    loading.value = true;
+    try {
+      const response = await fetch(
+        `${getApiBase()}${JOB_BASE}/create/PAKETSHOP_REPO_DELETE`,
+        postConfig({ names })
+      );
+      await defaultResponseHandler(response, true, "Abbau beauftragt.");
+    } finally {
+      loading.value = false;
+    }
+  },
+
   startJob(
     loading: Ref<boolean>,
     actionIdentifier: string,

@@ -817,6 +817,31 @@ public class JobServiceTest {
     }
 
     @Test
+    public void testPaketshopReposDelete_createsSeparateJobsForEachRepository() {
+        JobRepository jobRepository = mock(JobRepository.class);
+        JobService jobService = paketshopJobService(jobRepository, "PAKETSHOP_REPO_DELETE", null);
+        Appservice appservice = new Appservice();
+        appservice.setId(2002L);
+        Repository first = paketshopRepository(appservice);
+        Repository second = paketshopRepository(appservice);
+        second.setId(4005L);
+        second.setName("other-test");
+
+        jobService.paketshopReposDelete("PAKETSHOP_REPO_DELETE", List.of(first, second));
+
+        ArgumentCaptor<Job> jobCaptor = ArgumentCaptor.forClass(Job.class);
+        verify(jobRepository, times(2)).save(jobCaptor.capture());
+        List<Job> jobs = jobCaptor.getAllValues();
+        assertSame(first, jobs.get(0).getRepository());
+        assertSame(second, jobs.get(1).getRepository());
+        for (Job job : jobs) {
+            assertEquals("PAKETSHOP_REPO_DELETE", job.getActionIdentifier());
+            JsonNode vars = new ObjectMapper().readTree(job.getAwxExtraVars());
+            assertEquals(job.getRepository().getName(), vars.get("control_paketshop_repos_repo").get("name").asString());
+        }
+    }
+
+    @Test
     public void testPaketshopRepoDelete_repositoryWithoutExactlyOneAppservice_throws() {
         JobRepository jobRepository = mock(JobRepository.class);
         JobService jobService = paketshopJobService(jobRepository, "PAKETSHOP_REPO_DELETE", null);

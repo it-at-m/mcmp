@@ -2482,10 +2482,29 @@ public class JobController {
 
     @PostMapping("/create/" + PAKETSHOP_REPO_DELETE)
     public void paketshopRepoDelete(@RequestBody final Map<String, Object> awxExtraVars) {
-        final Repository repository = requireEditableRepository(awxExtraVars.get("name"), PAKETSHOP_REPO_DELETE);
+        final Object namesObject = awxExtraVars.get("names");
+        final List<?> names;
+        if (namesObject == null) {
+            names = Collections.singletonList(awxExtraVars.get("name"));
+        } else if (namesObject instanceof List<?> list && !list.isEmpty() && awxExtraVars.get("name") == null) {
+            names = list;
+        } else {
+            throw new IllegalArgumentException("Provide a non-empty list of repository names.");
+        }
+        final List<Repository> repositories = names.stream()
+                .map(name -> requireNonBlankString(name, "Repository name").trim())
+                .distinct()
+                .map(name -> requireEditableRepository(name, PAKETSHOP_REPO_DELETE))
+                .toList();
+        final List<String> mountedNames = repositoryService.findMountedRepositoryNames(
+                repositories.stream().map(Repository::getId).toList());
+        if (!mountedNames.isEmpty()) {
+            throw new BusinessValidationException("Abbau nicht möglich, solange das Repo an einem oder mehreren Servern gemountet ist: "
+                    + String.join(", ", mountedNames));
+        }
 
         logCreatedJob(PAKETSHOP_REPO_DELETE, null);
-        jobService.paketshopRepoDelete(PAKETSHOP_REPO_DELETE, repository);
+        jobService.paketshopReposDelete(PAKETSHOP_REPO_DELETE, repositories);
     }
 
     @PostMapping("/create/" + PAKETSHOP_REPO_ATTACH_OWNED_REPO)

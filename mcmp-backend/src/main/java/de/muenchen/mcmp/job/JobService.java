@@ -1268,6 +1268,11 @@ public class JobService {
         });
     }
 
+    @Transactional
+    public void paketshopReposDelete(final String identifier, final List<Repository> repositories) {
+        repositories.forEach(repository -> paketshopRepoDelete(identifier, repository));
+    }
+
     public void paketshopRepoDelete(final String identifier, final Repository repository) {
         final Map<String, Object> params = new HashMap<>();
         params.put(PAKETSHOP_REPO_VAR, Map.of("name", repository.getName()));

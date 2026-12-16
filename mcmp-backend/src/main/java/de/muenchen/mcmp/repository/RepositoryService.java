@@ -166,6 +166,11 @@ public class RepositoryService {
     }
 
     @Transactional(readOnly = true)
+    public List<String> findMountedRepositoryNames(final List<Long> repositoryIds) {
+        return repositoryIds.isEmpty() ? List.of() : repositoryRepository.findMountedRepositoryNames(repositoryIds);
+    }
+
+    @Transactional(readOnly = true)
     public Optional<Repository> findByNameWithAppservices(final String name) {
         return repositoryRepository.findByNameWithAppservices(name);
     }

@@ -152,6 +152,14 @@ public interface RepositoryRepository extends JpaRepository<Repository, Long> {
     @Query(value = "SELECT EXISTS(SELECT 1 FROM cmp.repository_assignment WHERE repository_id = :repositoryId AND server_id = :serverId)", nativeQuery = true)
     boolean existsAssignment(@Param("repositoryId") Long repositoryId, @Param("serverId") Long serverId);
 
+    @Query(value = """
+            SELECT r.name FROM cmp.repository r
+            WHERE r.id IN (:repositoryIds)
+              AND EXISTS (SELECT 1 FROM cmp.repository_assignment ra WHERE ra.repository_id = r.id)
+            ORDER BY r.name
+            """, nativeQuery = true)
+    List<String> findMountedRepositoryNames(@Param("repositoryIds") List<Long> repositoryIds);
+
     @Modifying
     @Transactional
     @Query(value = """

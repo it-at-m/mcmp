@@ -6,6 +6,7 @@
     max-width="1200"
     submit-activated
     show-change-warning
+    :change-warning-additional-hint="delayedImportWarning"
     :check-for-enabled-actions="['OPENSHIFT_NAMESPACE_ORDER']"
     @dialog-cancel="close"
   >
@@ -122,6 +123,7 @@ import OpenshiftNamespaceOrderNamespace from "@/components/Openshift/OpenshiftNa
 import OpenshiftNamespaceOrderNetwork from "@/components/Openshift/OpenshiftNamespaceOrderNetwork.vue";
 import OpenshiftNamespaceOrderOptional from "@/components/Openshift/OpenshiftNamespaceOrderOptional.vue";
 import OpenshiftNamespaceOrder from "@/types/OpenshiftNamespaceOrder.ts";
+import { delayedImportWarning } from "@/util/delayedImportWarning";
 
 const props = defineProps<{
   appservice?: Appservice | null;

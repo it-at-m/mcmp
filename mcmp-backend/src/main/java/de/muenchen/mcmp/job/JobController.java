@@ -153,6 +153,12 @@ public class JobController {
         return jobService.getIncidentSummariesByJobId(jobId);
     }
 
+    @HasUserOrSpecialRole
+    @GetMapping("/{jobId}/cis")
+    public List<JobCiDetails> getJobCis(@PathVariable("jobId") final Long jobId) {
+        return jobService.getJobCisByJobId(jobId);
+    }
+
     @HasSpecialRole
     @GetMapping("/search")
     public Page<? extends JobListBasic> searchJobs(

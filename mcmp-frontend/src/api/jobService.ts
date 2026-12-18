@@ -1,4 +1,5 @@
 import type JobAwxDetails from "@/types/JobAwxDetails";
+import type JobCiDetails from "@/types/JobCiDetails";
 import type JobIncidentSummary from "@/types/JobIncidentSummary";
 import type JobList from "@/types/JobList.ts";
 import type JobStatistics from "@/types/JobStatistics";
@@ -304,6 +305,14 @@ export default {
   ): Promise<JobIncidentSummary[]> {
     return apiFetch<JobIncidentSummary[]>(
       `${getApiBase()}${JOB_BASE}/${jobId}/incidents`,
+      {},
+      loading
+    );
+  },
+
+  getJobCis(loading: Ref<boolean>, jobId: number): Promise<JobCiDetails[]> {
+    return apiFetch<JobCiDetails[]>(
+      `${getApiBase()}${JOB_BASE}/${jobId}/cis`,
       {},
       loading
     );

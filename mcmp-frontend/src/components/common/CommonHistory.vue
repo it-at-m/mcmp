@@ -886,12 +886,14 @@
                   </div>
                 </common-card>
 
-                <!-- Discovery section -->
+                <!-- Discovery / Tagging section -->
                 <common-card
                   v-if="item.taggingAction"
-                  title="Discovery"
+                  :model-value="ciSectionExpanded[item.id] ?? false"
+                  title="Discovery / Tagging"
                   :is-default-expanded="false"
                   top-margin="0"
+                  @update:model-value="ciSectionExpanded[item.id] = $event"
                 >
                   <template #prepend-title>
                     <job-status-icon
@@ -921,73 +923,92 @@
                       <span class="detail-value">{{ item.ip }}</span>
                     </div>
                     <div class="detail-row">
-                      <span class="detail-label">Status:</span>
-                      <span class="detail-value"
-                        ><job-status-icon :status="item.quickdiscoveryStatus"
-                      /></span>
-                    </div>
-                    <div
-                      v-if="item.quickdiscoveryError"
-                      class="detail-row"
-                    >
-                      <span class="detail-label">Fehlermeldung:</span>
-                      <pre class="detail-value">{{
-                        item.quickdiscoveryError
-                      }}</pre>
+                      <span class="detail-label">Discovery Status:</span>
+                      <span class="detail-value">
+                        <job-status-icon :status="item.quickdiscoveryStatus" />
+                      </span>
                     </div>
                     <div class="detail-row">
-                      <span class="detail-label">Anzahl Fehler:</span>
-                      <span class="detail-value">{{
-                        item.quickdiscoveryErrorCounter
-                      }}</span>
+                      <span class="detail-label">Tagging Status:</span>
+                      <span class="detail-value">
+                        <job-status-icon :status="item.taggingStatus" />
+                      </span>
                     </div>
-                    <div class="detail-row">
-                      <span class="detail-label">CI-Name:</span>
-                      <span class="detail-value">{{
-                        item.quickdiscoveryCiName
-                      }}</span>
-                    </div>
-                    <div class="detail-row">
-                      <span class="detail-label">CI-SysID:</span>
-                      <span class="detail-value">{{
-                        item.quickdiscoveryCiSysid
-                      }}</span>
-                    </div>
-                  </div>
-                </common-card>
 
-                <!-- Tagging section -->
-                <common-card
-                  v-if="item.taggingAction"
-                  title="Tagging"
-                  :is-default-expanded="false"
-                  top-margin="0"
-                >
-                  <template #prepend-title>
-                    <job-status-icon
-                      :status="item.taggingStatus"
-                      class="mr-2"
-                    />
-                  </template>
-                  <div class="detail-content">
-                    <div class="detail-row">
-                      <span class="detail-label">CI-Typ:</span>
-                      <span class="detail-value">{{
-                        formatTaggingAction(item.taggingAction)
-                      }}</span>
-                    </div>
-                    <div class="detail-row">
-                      <span class="detail-label">Status:</span>
-                      <span class="detail-value"
-                        ><job-status-icon :status="item.taggingStatus"
-                      /></span>
-                    </div>
-                    <div
-                      v-if="item.taggingError"
-                      class="detail-row"
-                    >
-                      <span class="detail-label">Fehlermeldung:</span>
-                      <pre class="detail-value">{{ item.taggingError }}</pre>
+                    <div class="mt-3">
+                      <v-data-table
+                        :headers="ciHeaders"
+                        :items="jobCis[item.id] ?? []"
+                        :loading="jobCisLoading[item.id]"
+                        density="compact"
+                        class="elevation-0 border links"
+                        hide-default-footer
+                        :items-per-page="-1"
+                        item-value="id"
+                      >
+                        <template #item.snowName="{ item: ci }">
+                          <a
+                            v-if="ci.snowLink"
+                            :href="ci.snowLink"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            {{ ci.snowName || ci.snowSysId }}
+                          </a>
+                          <span v-else>{{ ci.snowName || ci.snowSysId }}</span>
+                        </template>
+                        <template #item.discoveryStatus="{ item: ci }">
+                          <job-status-icon :status="ci.discoveryStatus" />
+                        </template>
+                        <template #item.taggingStatus="{ item: ci }">
+                          <job-status-icon :status="ci.taggingStatus" />
+                        </template>
+                        <template #item.discoveryError="{ item: ci }">
+                          <v-tooltip
+                            v-if="ci.discoveryError"
+                            :text="ci.discoveryError"
+                          >
+                            <template #activator="{ props: activatorProps }">
+                              <span v-bind="activatorProps">{{
+                                truncateString(ci.discoveryError, 20)
+                              }}</span>
+                            </template>
+                          </v-tooltip>
+                          <span v-else>–</span>
+                        </template>
+                        <template #item.taggingError="{ item: ci }">
+                          <v-tooltip
+                            v-if="ci.taggingError"
+                            :text="ci.taggingError"
+                          >
+                            <template #activator="{ props: activatorProps }">
+                              <span v-bind="activatorProps">{{
+                                truncateString(ci.taggingError, 20)
+                              }}</span>
+                            </template>
+                          </v-tooltip>
+                          <span v-else>–</span>
+                        </template>
+                        <template #item.discoveredAt="{ item: ci }">
+                          {{
+                            ci.discoveredAt
+                              ? formatToBerlinDateTime(ci.discoveredAt)
+                              : "–"
+                          }}
+                        </template>
+                        <template #item.taggedAt="{ item: ci }">
+                          {{
+                            ci.taggedAt
+                              ? formatToBerlinDateTime(ci.taggedAt)
+                              : "–"
+                          }}
+                        </template>
+                        <template #no-data>
+                          <v-row>
+                            <v-col>Keine CIs gefunden.</v-col>
+                          </v-row>
+                        </template>
+                      </v-data-table>
                     </div>
                   </div>
                 </common-card>
@@ -1052,6 +1073,7 @@
 
 <script setup lang="ts">
 import type JobAwxDetails from "@/types/JobAwxDetails";
+import type JobCiDetails from "@/types/JobCiDetails";
 import type JobIncidentSummary from "@/types/JobIncidentSummary";
 import type JobList from "@/types/JobList";
 
@@ -1244,9 +1266,23 @@ const awxJobHeaders = [
   { title: "AWX Job", key: "awxJobId" },
   { title: "Status", key: "awxJobStatus" },
   { title: "Startzeit", key: "awxStartDate" },
-  { title: "Endzeit", key: "awxEndDate" },
+  { title: "Endzeit", key: "awxJobEndDate" },
   { title: "Laufzeit", key: "awxDuration" },
 ];
+
+const ciHeaders = [
+  { title: "CI", key: "snowName" },
+  { title: "SysID", key: "snowSysId" },
+  { title: "Discovery-Status", key: "discoveryStatus" },
+  { title: "Discovery-Versuche", key: "discoveryAttempts" },
+  { title: "Discovery-Fehler", key: "discoveryError" },
+  { title: "Discovery am", key: "discoveredAt" },
+  { title: "Tagging-Status", key: "taggingStatus" },
+  { title: "Tagging-Versuche", key: "taggingAttempts" },
+  { title: "Tagging-Fehler", key: "taggingError" },
+  { title: "Tagging am", key: "taggedAt" },
+  { title: "Appservice", key: "appserviceNumber" },
+] as const;
 
 function invalidateAwxJob(jobId: number) {
   jobAwxDetails.value = Object.fromEntries(
@@ -1311,6 +1347,58 @@ function loadAwxJobs(jobId: number, force = false) {
     });
 }
 
+const jobCis = ref<Record<number, JobCiDetails[]>>({});
+const jobCisLoading = ref<Record<number, boolean>>({});
+const pendingJobCiReload = new Set<number>();
+const jobCiVersion = new Map<number, number>();
+const ciSectionExpanded = ref<Record<number, boolean>>({});
+
+function invalidateJobCis(jobId: number) {
+  jobCis.value = Object.fromEntries(
+    Object.entries(jobCis.value).filter(([key]) => Number(key) !== jobId)
+  );
+  pendingJobCiReload.delete(jobId);
+  jobCiVersion.set(jobId, (jobCiVersion.get(jobId) ?? 0) + 1);
+}
+
+function loadJobCis(jobId: number, force = false) {
+  if (jobCisLoading.value[jobId]) {
+    // Remember the forced reload and run it once the running request settles
+    if (force) pendingJobCiReload.add(jobId);
+    return;
+  }
+  if (!force && jobCis.value[jobId]) return;
+  jobCisLoading.value[jobId] = true;
+
+  const requestVersion = (jobCiVersion.get(jobId) ?? 0) + 1;
+  jobCiVersion.set(jobId, requestVersion);
+
+  const fetchLoading = ref(false);
+  jobService
+    .getJobCis(fetchLoading, jobId)
+    .then((cis) => {
+      // Drop responses whose cache entry was invalidated in the meantime
+      if (jobCiVersion.get(jobId) === requestVersion) {
+        // Backend serializes CI status enums in upper case, while the
+        // shared status icon uses the lower-case enum values
+        jobCis.value[jobId] = cis.map((ci) => ({
+          ...ci,
+          discoveryStatus: ci.discoveryStatus.toLowerCase(),
+          taggingStatus: ci.taggingStatus.toLowerCase(),
+        }));
+      }
+    })
+    .catch((error) => {
+      console.debug("Failed to load job CIs:", error);
+    })
+    .finally(() => {
+      jobCisLoading.value[jobId] = false;
+      if (pendingJobCiReload.delete(jobId)) {
+        loadJobCis(jobId, true);
+      }
+    });
+}
+
 watch(
   expanded,
   (newExpanded) => {
@@ -1321,9 +1409,27 @@ watch(
       if (!jobIncidents.value[numericId]) {
         loadIncidents(numericId);
       }
+
+      // Load CIs when the row re-opens and Discovery/Tagging was expanded
+      if (ciSectionExpanded.value[numericId]) {
+        loadJobCis(numericId);
+      }
     });
   },
   { immediate: true }
+);
+
+watch(
+  ciSectionExpanded,
+  (state) => {
+    Object.entries(state).forEach(([jobId, isExpanded]) => {
+      const numericId = Number(jobId);
+      if (isExpanded && expanded.value.includes(String(numericId))) {
+        loadJobCis(numericId);
+      }
+    });
+  },
+  { deep: true }
 );
 
 /**
@@ -1339,6 +1445,43 @@ function reloadExpandedDetails() {
       .map((id) => parseInt(id, 10))
       .filter((id) => !Number.isNaN(id))
   );
+
+  // Job CIs are only loaded while the Discovery/Tagging card is expanded
+  const openCiIds = new Set(
+    Object.entries(ciSectionExpanded.value)
+      .filter(([, isOpen]) => isOpen)
+      .map(([jobId]) => Number(jobId))
+  );
+
+  Object.keys(jobCis.value).forEach((key) => {
+    const id = Number(key);
+    if (!visibleIds.has(id) || !expandedIds.has(id) || !openCiIds.has(id)) {
+      invalidateJobCis(id);
+    }
+  });
+
+  Object.keys(jobCisLoading.value).forEach((key) => {
+    const id = Number(key);
+    if (
+      jobCisLoading.value[id] &&
+      (!visibleIds.has(id) || !expandedIds.has(id) || !openCiIds.has(id))
+    ) {
+      jobCiVersion.set(id, (jobCiVersion.get(id) ?? 0) + 1);
+    }
+  });
+
+  jobCis.value = Object.fromEntries(
+    Object.entries(jobCis.value).filter(([key]) => {
+      const id = Number(key);
+      return visibleIds.has(id) && expandedIds.has(id) && openCiIds.has(id);
+    })
+  );
+
+  openCiIds.forEach((id) => {
+    if (visibleIds.has(id) && expandedIds.has(id)) {
+      loadJobCis(id, true);
+    }
+  });
 
   Object.keys(jobAwxDetails.value).forEach((key) => {
     const id = Number(key);
@@ -1438,7 +1581,9 @@ function setSort(key: string) {
   emit("update:sort", { by: sortBy.value, desc: sortDesc.value });
 }
 
-function formatTaggingAction(action: JobList["taggingAction"]) {
+function formatTaggingAction(
+  action: JobList["taggingAction"] | JobCiDetails["taggingAction"]
+) {
   return taggingActionOptions.find((o) => o.key === action)?.text ?? "–";
 }
 </script>

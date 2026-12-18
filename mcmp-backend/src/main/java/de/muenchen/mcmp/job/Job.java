@@ -276,28 +276,11 @@ public class Job extends AbstractEntity {
     @Column(name = "notification", nullable = false)
     private Boolean notification = false;
 
-    @Column(name = "quickdiscovery_error", columnDefinition = "text")
-    private String quickdiscoveryError;
-
-    @Column(name = "quickdiscovery_ci_sysid", columnDefinition = "text")
-    private String quickdiscoveryCiSysid;
-
-    @Column(name = "quickdiscovery_ci_name", columnDefinition = "text")
-    private String quickdiscoveryCiName;
-
     @Column(name = "change_error", columnDefinition = "text")
     private String changeError;
 
     @Column(name = "change_action", columnDefinition = "text")
     private String changeAction;
-
-    @Column(name = "tagging_error", columnDefinition = "text")
-    private String taggingError;
-
-    @NotNull
-    @ColumnDefault("0")
-    @Column(name = "quickdiscovery_error_counter", nullable = false)
-    private Integer quickdiscoveryErrorCounter = 0;
 
     @Column(name = "job_end_date")
     private OffsetDateTime jobEndDate;

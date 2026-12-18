@@ -98,9 +98,7 @@ public class JobService {
         mappings.put("changeStatus", "change_status");
         mappings.put("changeError", "change_error");
         mappings.put("taggingStatus", "tagging_status");
-        mappings.put("taggingError", "tagging_error");
         mappings.put("quickdiscoveryStatus", "quickdiscovery_status");
-        mappings.put("quickdiscoveryError", "quickdiscovery_error");
         mappings.put("title", "title");
         mappings.put("description", "description");
         SORT_MAPPINGS = Collections.unmodifiableMap(mappings);
@@ -130,6 +128,10 @@ public class JobService {
 
     public List<JobIncidentSummary> getIncidentSummariesByJobId(final Long jobId) {
         return jobRepository.findIncidentSummariesByJobId(jobId);
+    }
+
+    public List<JobCiDetails> getJobCisByJobId(final Long jobId) {
+        return jobRepository.findJobCisByJobId(jobId);
     }
 
     public JobAwxDetailsDTO getAwxJobs(final Long jobId) {

@@ -58,14 +58,6 @@ public interface JobListBasic {
 
     String getIp();
 
-    String getQuickdiscoveryCiName();
-
-    String getQuickdiscoveryCiSysid();
-
-    String getQuickdiscoveryError();
-
-    Integer getQuickdiscoveryErrorCounter();
-
     String getQuickdiscoveryStatus();
 
     Long getServerId();
@@ -75,8 +67,6 @@ public interface JobListBasic {
     String getSnowApiDescription();
 
     String getStatus();
-
-    String getTaggingError();
 
     String getTaggingStatus();
 

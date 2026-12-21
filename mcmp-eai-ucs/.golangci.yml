@@ -1,6 +1,5 @@
 version: "2"
 run:
-  go: "1.27"
   timeout: 5m
   modules-download-mode: readonly
 output:
@@ -27,7 +26,6 @@ linters:
     - exhaustive
     - fatcontext
     - gocheckcompilerdirectives
-    - goconst
     - gocritic
     - gosec
     - govet
@@ -132,7 +130,9 @@ formatters:
         - default
         - prefix(mcmp)
     gofumpt:
-      extra-rules: true
+      extra:
+        group-params: true
+        clothe-returns: true
   exclusions:
     generated: lax
     paths:

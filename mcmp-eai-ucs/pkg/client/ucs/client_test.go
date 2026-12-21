@@ -53,11 +53,10 @@ func (m *MockHttpClient) PostXML(ctx context.Context, url string, body []byte) (
 
 func NewTestClient() (*Client, error) {
 	config := Config{
-		Hostname:  "https://example.com",
-		Username:  "username",
-		Password:  "password",
-		Enabled:   true,
-		VerifyTLS: true,
+		Hostname: "https://example.com",
+		Username: "username",
+		Password: "password",
+		Enabled:  true,
 	}
 	return NewClient(config, nil, false)
 }

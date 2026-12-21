@@ -1,35 +1,65 @@
+# =============================================================================
+# General Configuration
+# =============================================================================
 [GENERAL]
-Debug = true
+TimeoutSeconds = 600  # Maximum duration for the whole run (required, must be > 0)
+# MaxWorkers          = 8    # Max. concurrent sources (default: 8)
+# LockEnabled         = true # Single-instance lock. Default: true
+# RequireMCMPEndpoint = true # Fail if no active MCMP backend is configured. Default: true
+# ExportDir           = "/var/lib/mcmp-eai-ucs"  # Optional target directory for export files
 
+# =============================================================================
+# Logging Configuration
+# =============================================================================
+[LOGGING]
+Level      = "INFO"   # Log level: DEBUG, INFO, WARN, ERROR
+Output     = "file"   # Output destination: console, file, both
+Format     = "plain"  # Output format: text, json, plain
+Filename   = "/var/log/mcmp-eai-ucs.log"
+MaxSize    = 10       # Maximum file size in MB before rotation
+MaxBackups = 7        # Number of old log files to retain
+MaxAge     = 30       # Maximum age in days for log files
+Compress   = true     # Compress rotated log files
+
+# =============================================================================
+# UCS Manager Sources
+# =============================================================================
 [[UCSM]]
 Username  = 'user'
 Password  = '********************'
 Hostname  = 'ucsm1.example.com'
 Enabled   = true
-VerifyTLS = true
+# InsecureSkipVerify = false   # true only for self-signed certificates
 
 [[UCSM]]
 Username  = 'user'
 Password  = '********************'
 Hostname  = 'ucsm2.example.com'
 Enabled   = false
-VerifyTLS = true
+# InsecureSkipVerify = false   # true only for self-signed certificates
 
+# =============================================================================
+# CIMC Sources
+# =============================================================================
 [[CIMC]]
 Username  = 'user'
 Password  = '********************'
 Hostname  = 'cimc1.example.com'
 Enabled   = true
-VerifyTLS = true
+# InsecureSkipVerify = false   # true only for self-signed certificates
 
 [[CIMC]]
 Username  = 'user'
 Password  = '********************'
 Hostname  = 'cimc2.example.com'
 Enabled   = false
-VerifyTLS = true
+# InsecureSkipVerify = false   # true only for self-signed certificates
 
+# =============================================================================
+# MCMP API Configuration
+# =============================================================================
 [[MCMP]]
+Enabled           = true
 OAuthUrl          = 'http://kubernetes1.docker.internal:8100/auth'
 OAuthRealm        = 'local_realm'
 OAuthClientId     = 'local'
@@ -37,9 +67,9 @@ OAuthClientSecret = 'client_secret'
 ApiEndpoint       = 'http://mcmp1.example.org/clients/eai-backend-service/ucsm/import'
 
 [[MCMP]]
+Enabled           = true
 OAuthUrl          = 'http://kubernetes2.docker.internal:8100/auth'
 OAuthRealm        = 'local_realm'
 OAuthClientId     = 'local'
 OAuthClientSecret = 'client_secret'
 ApiEndpoint       = 'https://mcmp2.example.org/clients/eai-backend-service/ucsm/import'
-

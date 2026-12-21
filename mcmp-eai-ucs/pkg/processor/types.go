@@ -1,9 +1,20 @@
 package processor
 
+import "github.com/it-at-m/mcmp/mcmp-eai-common/pkg/app"
+
 type Cloud struct {
-	Cloud     string    `json:"cloud"`
-	CloudType CloudType `json:"cloud_type"`
-	Servers   []Server  `json:"servers"`
+	app.EaiMetadata `json:"metadata"`
+	Cloud           string    `json:"cloud"`
+	CloudType       CloudType `json:"cloud_type"`
+	Servers         []Server  `json:"servers"`
+}
+
+func (c *Cloud) SetEaiMetadata(meta app.EaiMetadata) {
+	c.EaiMetadata = meta
+}
+
+func (c *Cloud) GetEaiMetadata() app.EaiMetadata {
+	return c.EaiMetadata
 }
 
 type Server struct {

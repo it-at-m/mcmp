@@ -38,11 +38,22 @@ func createTestLogger() *logging.StructuredLogger {
 
 // mockMCMPClient is a mock implementation of the MCMP Client interface
 type mockMCMPClient struct {
-	findJobByIDFunc         func(id int64) (*db.Job, error)
-	updateJobFunc           func(job *db.Job) error
-	findJobIncidentByIDFunc func(id int64) (*db.JobIncident, error)
-	updateJobIncidentFunc   func(incident *db.JobIncident) error
-	closeFunc               func() error
+	findJobByIDFunc                        func(id int64) (*db.Job, error)
+	updateJobFunc                          func(job *db.Job) error
+	findJobIncidentByIDFunc                func(id int64) (*db.JobIncident, error)
+	updateJobIncidentFunc                  func(incident *db.JobIncident) error
+	completePendingJobCiDiscoveryFunc      func(jobID int64, action db.TaggingAction, sysClass, sysID, snowName string) error
+	recordPendingJobCiDiscoveryFailureFunc func(jobID int64, action db.TaggingAction, sysClass, errMessage string) (int, error)
+	closeFunc                              func() error
+}
+
+// completedDiscovery captures the arguments of CompletePendingJobCiDiscovery.
+type completedDiscovery struct {
+	jobID    int64
+	action   db.TaggingAction
+	sysClass string
+	sysID    string
+	snowName string
 }
 
 func (m *mockMCMPClient) FindJobByID(id int64) (*db.Job, error) {
@@ -73,11 +84,33 @@ func (m *mockMCMPClient) UpdateJobIncident(incident *db.JobIncident) error {
 	return errors.New("UpdateJobIncident not implemented in mock")
 }
 
+func (m *mockMCMPClient) CompletePendingJobCiDiscovery(jobID int64, action db.TaggingAction, sysClass, sysID, snowName string) error {
+	if m.completePendingJobCiDiscoveryFunc != nil {
+		return m.completePendingJobCiDiscoveryFunc(jobID, action, sysClass, sysID, snowName)
+	}
+	return errors.New("CompletePendingJobCiDiscovery not implemented in mock")
+}
+
+func (m *mockMCMPClient) RecordPendingJobCiDiscoveryFailure(jobID int64, action db.TaggingAction, sysClass, errMessage string) (int, error) {
+	if m.recordPendingJobCiDiscoveryFailureFunc != nil {
+		return m.recordPendingJobCiDiscoveryFailureFunc(jobID, action, sysClass, errMessage)
+	}
+	return 0, errors.New("RecordPendingJobCiDiscoveryFailure not implemented in mock")
+}
+
 func (m *mockMCMPClient) Close() error {
 	if m.closeFunc != nil {
 		return m.closeFunc()
 	}
 	return nil
+}
+
+// serverTaggingAction returns a pointer to the SERVER tagging action. A struct literal
+// cannot take the address of the constant itself, and the quick discovery callback
+// requires a job with tagging action SERVER (see validateQuickDiscoveryJob).
+func serverTaggingAction() *db.TaggingAction {
+	action := db.TaggingActionServer
+	return &action
 }
 
 // TestServer_handleChangeCallback tests the handleChangeCallback method
@@ -621,16 +654,20 @@ func TestServer_handleQuickDiscoveryCallback(t *testing.T) {
 	}
 
 	tests := []struct {
-		name               string
-		method             string
-		path               string
-		body               interface{}
-		mockFindJob        func(id int64) (*db.Job, error)
-		mockUpdateJob      func(job *db.Job) error
-		expectedStatusCode int
-		expectedStatus     string
-		validateResponse   func(t *testing.T, body []byte)
-		validateJob        func(t *testing.T, job *db.Job)
+		name                   string
+		method                 string
+		path                   string
+		body                   interface{}
+		mockFindJob            func(id int64) (*db.Job, error)
+		mockUpdateJob          func(job *db.Job) error
+		mockComplete           func() error
+		mockRecordFailure      func() (int, error)
+		expectedStatusCode     int
+		expectedStatus         string
+		expectedFailureMessage string
+		validateResponse       func(t *testing.T, body []byte)
+		validateJob            func(t *testing.T, job *db.Job)
+		validateCompleted      func(t *testing.T, c completedDiscovery)
 	}{
 		{
 			name:   "SuccessfulQuickDiscovery",
@@ -650,12 +687,15 @@ func TestServer_handleQuickDiscoveryCallback(t *testing.T) {
 			mockFindJob: func(id int64) (*db.Job, error) {
 				return &db.Job{
 					ID:                   123,
-					QuickDiscovery:       true,
+					TaggingAction:        serverTaggingAction(),
 					QuickDiscoveryStatus: db.QuickdiscoveryStatusWaiting,
 					Status:               db.JobStatusWaitingForQuickdiscovery,
 				}, nil
 			},
 			mockUpdateJob: func(job *db.Job) error {
+				return nil
+			},
+			mockComplete: func() error {
 				return nil
 			},
 			expectedStatusCode: http.StatusOK,
@@ -679,11 +719,22 @@ func TestServer_handleQuickDiscoveryCallback(t *testing.T) {
 				if job.QuickDiscoveryStatus != db.QuickdiscoveryStatusSuccessful {
 					t.Errorf("Expected QuickDiscoveryStatus 'successful', got '%s'", job.QuickDiscoveryStatus)
 				}
-				if job.QuickDiscoveryCiSysid == nil || *job.QuickDiscoveryCiSysid != "ba3ff73f1b1b4c9040d5bb31dd4bcb88" {
-					t.Errorf("Expected CiSysid 'ba3ff73f1b1b4c9040d5bb31dd4bcb88', got '%v'", job.QuickDiscoveryCiSysid)
+			},
+			validateCompleted: func(t *testing.T, c completedDiscovery) {
+				if c.jobID != 123 {
+					t.Errorf("Expected job ID 123, got %d", c.jobID)
 				}
-				if job.QuickDiscoveryCiName == nil || *job.QuickDiscoveryCiName != "examplek001" {
-					t.Errorf("Expected CiName 'examplek001', got '%v'", job.QuickDiscoveryCiName)
+				if c.sysID != "ba3ff73f1b1b4c9040d5bb31dd4bcb88" {
+					t.Errorf("Expected sys_id 'ba3ff73f1b1b4c9040d5bb31dd4bcb88', got '%s'", c.sysID)
+				}
+				if c.snowName != "examplek001" {
+					t.Errorf("Expected name 'examplek001', got '%s'", c.snowName)
+				}
+				if c.sysClass != "cmdb_ci_server" {
+					t.Errorf("Expected class 'cmdb_ci_server', got '%s'", c.sysClass)
+				}
+				if c.action != db.TaggingActionServer {
+					t.Errorf("Expected tagging action SERVER, got '%s'", c.action)
 				}
 			},
 		},
@@ -702,7 +753,7 @@ func TestServer_handleQuickDiscoveryCallback(t *testing.T) {
 			mockFindJob: func(id int64) (*db.Job, error) {
 				return &db.Job{
 					ID:                   456,
-					QuickDiscovery:       true,
+					TaggingAction:        serverTaggingAction(),
 					QuickDiscoveryStatus: db.QuickdiscoveryStatusWaiting,
 					Status:               db.JobStatusWaitingForQuickdiscovery,
 				}, nil
@@ -710,14 +761,12 @@ func TestServer_handleQuickDiscoveryCallback(t *testing.T) {
 			mockUpdateJob: func(job *db.Job) error {
 				return nil
 			},
-			expectedStatusCode: http.StatusOK,
-			expectedStatus:     "success",
+			expectedStatusCode:     http.StatusOK,
+			expectedStatus:         "success",
+			expectedFailureMessage: "Invalid IP",
 			validateJob: func(t *testing.T, job *db.Job) {
 				if job.QuickDiscoveryStatus != db.QuickdiscoveryStatusFailed {
 					t.Errorf("Expected QuickDiscoveryStatus 'failed', got '%s'", job.QuickDiscoveryStatus)
-				}
-				if job.QuickDiscoveryError == nil || *job.QuickDiscoveryError != "Invalid IP" {
-					t.Errorf("Expected QuickDiscoveryError 'Invalid IP', got '%v'", job.QuickDiscoveryError)
 				}
 			},
 		},
@@ -785,7 +834,7 @@ func TestServer_handleQuickDiscoveryCallback(t *testing.T) {
 			mockFindJob: func(id int64) (*db.Job, error) {
 				return &db.Job{
 					ID:                   789,
-					QuickDiscovery:       true,
+					TaggingAction:        serverTaggingAction(),
 					QuickDiscoveryStatus: db.QuickdiscoveryStatusSuccessful, // Already successful
 					Status:               db.JobStatusWaitingForQuickdiscovery,
 				}, nil
@@ -810,12 +859,58 @@ func TestServer_handleQuickDiscoveryCallback(t *testing.T) {
 			mockFindJob: func(id int64) (*db.Job, error) {
 				return &db.Job{
 					ID:                   321,
-					QuickDiscovery:       true,
+					TaggingAction:        serverTaggingAction(),
 					QuickDiscoveryStatus: db.QuickdiscoveryStatusWaiting,
 					Status:               db.JobStatusWaitingForQuickdiscovery,
 				}, nil
 			},
 			mockUpdateJob: func(job *db.Job) error {
+				return errors.New("database error")
+			},
+			mockComplete: func() error {
+				return nil
+			},
+			expectedStatusCode: http.StatusInternalServerError,
+		},
+		{
+			name:   "RecordFailureError",
+			method: http.MethodPost,
+			path:   "/callback/quickdiscovery/654",
+			body:   QuickDiscoveryCallbackRequest{Success: false, ErrorMessage: "Host unreachable"},
+			mockFindJob: func(id int64) (*db.Job, error) {
+				return &db.Job{
+					ID:                   654,
+					TaggingAction:        serverTaggingAction(),
+					QuickDiscoveryStatus: db.QuickdiscoveryStatusWaiting,
+					Status:               db.JobStatusWaitingForQuickdiscovery,
+				}, nil
+			},
+			mockRecordFailure: func() (int, error) {
+				return 0, errors.New("database error")
+			},
+			// The callback must fail so ServiceNow repeats it; the attempt is not lost.
+			expectedStatusCode: http.StatusInternalServerError,
+		},
+		{
+			name:   "CompletePendingError",
+			method: http.MethodPost,
+			path:   "/callback/quickdiscovery/655",
+			body: QuickDiscoveryCallbackRequest{
+				Success: true,
+				Result: struct {
+					CiSysid string `json:"ci_sysid"`
+					CiName  string `json:"ci_name"`
+				}{CiSysid: "ba3ff73f1b1b4c9040d5bb31dd4bcb88", CiName: "examplek001"},
+			},
+			mockFindJob: func(id int64) (*db.Job, error) {
+				return &db.Job{
+					ID:                   655,
+					TaggingAction:        serverTaggingAction(),
+					QuickDiscoveryStatus: db.QuickdiscoveryStatusWaiting,
+					Status:               db.JobStatusWaitingForQuickdiscovery,
+				}, nil
+			},
+			mockComplete: func() error {
 				return errors.New("database error")
 			},
 			expectedStatusCode: http.StatusInternalServerError,
@@ -829,6 +924,8 @@ func TestServer_handleQuickDiscoveryCallback(t *testing.T) {
 
 			// Create mock client
 			var capturedJob *db.Job
+			var captured *completedDiscovery
+			recordedFailure := ""
 			mockClient := &mockMCMPClient{
 				findJobByIDFunc: tt.mockFindJob,
 				updateJobFunc: func(job *db.Job) error {
@@ -837,6 +934,20 @@ func TestServer_handleQuickDiscoveryCallback(t *testing.T) {
 						return tt.mockUpdateJob(job)
 					}
 					return nil
+				},
+				completePendingJobCiDiscoveryFunc: func(jobID int64, action db.TaggingAction, sysClass, sysID, snowName string) error {
+					captured = &completedDiscovery{jobID: jobID, action: action, sysClass: sysClass, sysID: sysID, snowName: snowName}
+					if tt.mockComplete != nil {
+						return tt.mockComplete()
+					}
+					return nil
+				},
+				recordPendingJobCiDiscoveryFailureFunc: func(jobID int64, action db.TaggingAction, sysClass, errMessage string) (int, error) {
+					recordedFailure = errMessage
+					if tt.mockRecordFailure != nil {
+						return tt.mockRecordFailure()
+					}
+					return 1, nil
 				},
 			}
 
@@ -883,6 +994,19 @@ func TestServer_handleQuickDiscoveryCallback(t *testing.T) {
 			if tt.validateJob != nil && capturedJob != nil {
 				t.Log("Validating job state...")
 				tt.validateJob(t, capturedJob)
+			}
+
+			// Validate the completed discovery if specified
+			if tt.validateCompleted != nil {
+				if captured == nil {
+					t.Fatal("Expected CompletePendingJobCiDiscovery to be called")
+				}
+				tt.validateCompleted(t, *captured)
+			}
+
+			// Validate the recorded failure if specified
+			if tt.expectedFailureMessage != "" && recordedFailure != tt.expectedFailureMessage {
+				t.Errorf("Expected recorded failure '%s', got '%s'", tt.expectedFailureMessage, recordedFailure)
 			}
 
 			t.Logf("=== Completed: %s ===\n", tt.name)
@@ -1125,12 +1249,15 @@ func BenchmarkServer_handleQuickDiscoveryCallback(b *testing.B) {
 		findJobByIDFunc: func(id int64) (*db.Job, error) {
 			return &db.Job{
 				ID:                   123,
-				QuickDiscovery:       true,
+				TaggingAction:        serverTaggingAction(),
 				QuickDiscoveryStatus: db.QuickdiscoveryStatusWaiting,
 				Status:               db.JobStatusWaitingForQuickdiscovery,
 			}, nil
 		},
 		updateJobFunc: func(job *db.Job) error {
+			return nil
+		},
+		completePendingJobCiDiscoveryFunc: func(jobID int64, action db.TaggingAction, sysClass, sysID, snowName string) error {
 			return nil
 		},
 	}
@@ -1236,7 +1363,12 @@ func TestServer_handleIncidentCallback(t *testing.T) {
 				},
 			},
 			mockFindIncident: func(id int64) (*db.JobIncident, error) {
-				return &db.JobIncident{ID: 1, JobID: 101, Status: db.IncidentStatusOpen}, nil
+				return &db.JobIncident{
+					ID:             1,
+					JobID:          101,
+					Status:         db.IncidentStatusOpen,
+					RetryOnResolve: true,
+				}, nil
 			},
 			mockFindJob: func(id int64) (*db.Job, error) {
 				return &db.Job{ID: 101, ChangeStatus: db.ChangeStatusWaitingForIncidentResolution}, nil
@@ -1268,6 +1400,36 @@ func TestServer_handleIncidentCallback(t *testing.T) {
 				if job.ChangeStatus != db.ChangeStatusNew || job.Status != db.JobStatusNew {
 					t.Errorf("Expected ChangeStatus to be '%s' and JobStatus to be '%s', got '%s' and '%s'",
 						db.ChangeStatusNew, db.JobStatusNew, job.ChangeStatus, job.Status)
+				}
+			},
+		},
+		{
+			name:   "SuccessfullyResolved_ChangeWithoutRetry",
+			method: http.MethodPost,
+			path:   "/callback/incident/11",
+			body:   IncidentCallbackRequest{Success: true},
+			mockFindIncident: func(id int64) (*db.JobIncident, error) {
+				return &db.JobIncident{
+					ID:             11,
+					JobID:          111,
+					Status:         db.IncidentStatusOpen,
+					RetryOnResolve: false,
+				}, nil
+			},
+			mockFindJob: func(id int64) (*db.Job, error) {
+				return &db.Job{
+					ID:           111,
+					ChangeStatus: db.ChangeStatusWaitingForIncidentResolution,
+					ChangeError:  new("Change creation failed"),
+				}, nil
+			},
+			mockUpdateIncident: func(incident *db.JobIncident) error { return nil },
+			mockUpdateJob:      func(job *db.Job) error { return nil },
+			expectedStatusCode: http.StatusOK,
+			validateJob: func(t *testing.T, job *db.Job) {
+				if job.ChangeStatus != db.ChangeStatusFailed || job.Status != db.JobStatusFailed {
+					t.Errorf("Expected ChangeStatus to be '%s' and JobStatus to be '%s', got '%s' and '%s'",
+						db.ChangeStatusFailed, db.JobStatusFailed, job.ChangeStatus, job.Status)
 				}
 			},
 		},
@@ -1407,9 +1569,9 @@ func TestServer_handleIncidentCallback(t *testing.T) {
 				}
 			},
 			validateJob: func(t *testing.T, job *db.Job) {
-				if job.ChangeStatus != db.ChangeStatusIncidentFailed || job.Status != db.JobStatusError {
+				if job.ChangeStatus != db.ChangeStatusIncidentFailed || job.Status != db.JobStatusIncidentFailed {
 					t.Errorf("Expected ChangeStatus to be '%s' and JobStatus to be '%s', got '%s' and '%s'",
-						db.ChangeStatusIncidentFailed, db.JobStatusError, job.ChangeStatus, job.Status)
+						db.ChangeStatusIncidentFailed, db.JobStatusIncidentFailed, job.ChangeStatus, job.Status)
 				}
 			},
 		},
@@ -1428,9 +1590,9 @@ func TestServer_handleIncidentCallback(t *testing.T) {
 			mockUpdateJob:      func(job *db.Job) error { return nil },
 			expectedStatusCode: http.StatusOK,
 			validateJob: func(t *testing.T, job *db.Job) {
-				if job.QuickDiscoveryStatus != db.QuickdiscoveryStatusIncidentFailed || job.Status != db.JobStatusError {
+				if job.QuickDiscoveryStatus != db.QuickdiscoveryStatusIncidentFailed || job.Status != db.JobStatusIncidentFailed {
 					t.Errorf("Expected QuickDiscoveryStatus to be '%s' and JobStatus to be '%s', got '%s' and '%s'",
-						db.QuickdiscoveryStatusIncidentFailed, db.JobStatusError, job.QuickDiscoveryStatus, job.Status)
+						db.QuickdiscoveryStatusIncidentFailed, db.JobStatusIncidentFailed, job.QuickDiscoveryStatus, job.Status)
 				}
 			},
 		},
@@ -1449,9 +1611,9 @@ func TestServer_handleIncidentCallback(t *testing.T) {
 			mockUpdateJob:      func(job *db.Job) error { return nil },
 			expectedStatusCode: http.StatusOK,
 			validateJob: func(t *testing.T, job *db.Job) {
-				if job.TaggingStatus != db.TaggingStatusIncidentFailed || job.Status != db.JobStatusError {
+				if job.TaggingStatus != db.TaggingStatusIncidentFailed || job.Status != db.JobStatusIncidentFailed {
 					t.Errorf("Expected TaggingStatus to be '%s' and JobStatus to be '%s', got '%s' and '%s'",
-						db.TaggingStatusIncidentFailed, db.JobStatusError, job.TaggingStatus, job.Status)
+						db.TaggingStatusIncidentFailed, db.JobStatusIncidentFailed, job.TaggingStatus, job.Status)
 				}
 			},
 		},
@@ -1470,9 +1632,9 @@ func TestServer_handleIncidentCallback(t *testing.T) {
 			mockUpdateJob:      func(job *db.Job) error { return nil },
 			expectedStatusCode: http.StatusOK,
 			validateJob: func(t *testing.T, job *db.Job) {
-				if job.AwxStatus != db.AwxStatusIncidentFailed || job.Status != db.JobStatusError {
+				if job.AwxStatus != db.AwxStatusIncidentFailed || job.Status != db.JobStatusIncidentFailed {
 					t.Errorf("Expected AwxStatus to be '%s' and JobStatus to be '%s', got '%s' and '%s'",
-						db.AwxStatusIncidentFailed, db.JobStatusError, job.AwxStatus, job.Status)
+						db.AwxStatusIncidentFailed, db.JobStatusIncidentFailed, job.AwxStatus, job.Status)
 				}
 			},
 		},
@@ -1490,7 +1652,7 @@ func TestServer_handleIncidentCallback(t *testing.T) {
 			},
 			mockUpdateIncident: func(incident *db.JobIncident) error { return nil },
 			mockUpdateJob:      func(job *db.Job) error { return nil }, // Should not be called
-			expectedStatusCode: http.StatusOK,
+			expectedStatusCode: http.StatusInternalServerError,
 			validateJob: func(t *testing.T, job *db.Job) {
 				if job != nil {
 					t.Error("Expected job not to be updated, but it was")
@@ -1510,7 +1672,8 @@ func TestServer_handleIncidentCallback(t *testing.T) {
 			},
 			mockUpdateIncident: func(incident *db.JobIncident) error { return nil },
 			mockUpdateJob:      func(job *db.Job) error { return errors.New("db update failed") },
-			expectedStatusCode: http.StatusOK, // Callback should still succeed
+			// Callback fails so ServiceNow repeats it; the job update must not be lost.
+			expectedStatusCode: http.StatusInternalServerError,
 		},
 	}
 

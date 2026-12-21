@@ -70,6 +70,16 @@ type MCMPClient interface {
 	//   - error: An error if the update operation fails
 	UpdateJobIncident(incident *db.JobIncident) error
 
+	// CompletePendingJobCiDiscovery turns the pending CI row of a job (registered by
+	// the scheduler before the quick discovery was started) into the discovered CI.
+	// The write is idempotent, so a callback repeated by ServiceNow does not create
+	// duplicates.
+	CompletePendingJobCiDiscovery(jobID int64, action db.TaggingAction, sysClass, sysID, snowName string) error
+
+	// RecordPendingJobCiDiscoveryFailure counts a failed quick discovery attempt on
+	// the pending CI row of a job and stores the error. It returns the new counter.
+	RecordPendingJobCiDiscoveryFailure(jobID int64, action db.TaggingAction, sysClass, errMessage string) (int, error)
+
 	// Close releases all database connections and performs cleanup operations.
 	// This method should be called when the client is no longer needed.
 	//
@@ -242,6 +252,10 @@ const (
 
 	// Response status constants
 	responseStatusSuccess = "success"
+
+	// snowClassCmdbCiServer is the ServiceNow class of the server hardware CI
+	// which the quick discovery delivers via callback.
+	snowClassCmdbCiServer = "cmdb_ci_server"
 
 	// Default error messages (German as per business requirements)
 	msgChangeRejected = "Der Change wurde abgelehnt!"
@@ -773,39 +787,81 @@ func (s *Server) handleQuickDiscoveryCallback(w http.ResponseWriter, r *http.Req
 
 	// Validate job configuration and status
 	if err := validateQuickDiscoveryJob(job); err != nil {
+		// ServiceNow repeats a callback when the previous answer got lost. A repeated
+		// success for an already processed job is acknowledged instead of rejected.
+		if isRepeatedQuickDiscoveryCallback(job, callbackData) {
+			s.infoLog("Repeated QuickDiscovery callback for already processed job, acknowledging", "job_id", id)
+			if sendErr := sendJSONResponse(w, http.StatusOK, map[string]interface{}{
+				"status":     responseStatusSuccess,
+				"job_id":     id,
+				"new_status": string(job.QuickDiscoveryStatus),
+			}); sendErr != nil {
+				s.errorLog("Failed to send response", "error", sendErr, "job_id", id)
+			}
+			return
+		}
 		s.debugLog("Job validation failed", "error", err, "job_id", id)
 		sendErrorResponse(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
+	// A successful quick discovery must always deliver the discovered CI sys_id.
+	// Without it the job_ci row could not be stored and ServiceNow would repeat
+	// the callback forever, so the callback is treated as a failure instead.
+	if callbackData.Success && strings.TrimSpace(callbackData.Result.CiSysid) == "" {
+		callbackData.Success = false
+		if strings.TrimSpace(callbackData.ErrorMessage) == "" {
+			callbackData.ErrorMessage = "Quick Discovery lieferte keinen CI sys_id"
+		}
+	}
+
+	// Update job based on success flag
 	// Update job based on success flag
 	if callbackData.Success {
 		job.Status = db.JobStatusQuickdiscoveryCompleted
 		job.QuickDiscoveryStatus = db.QuickdiscoveryStatusSuccessful
-		job.QuickDiscoveryCiSysid = &callbackData.Result.CiSysid
-		job.QuickDiscoveryCiName = &callbackData.Result.CiName
+
+		// The scheduler registered a pending server CI row before it started the
+		// quick discovery. It is turned into the discovered cmdb_ci_server CI here;
+		// the tagging phase reads it via findServerJobCi. The error is returned as
+		// 500 so ServiceNow repeats the callback if the write fails.
+		if err := s.mcmpClient.CompletePendingJobCiDiscovery(job.ID, db.TaggingActionServer, snowClassCmdbCiServer,
+			callbackData.Result.CiSysid, callbackData.Result.CiName); err != nil {
+			s.errorLog("Error completing pending job CI", "error", err, "job_id", id)
+			sendErrorResponse(w, http.StatusInternalServerError, fmt.Sprintf(errMsgFailedToUpdateJob, err))
+			return
+		}
+
 		s.debugLog("Setting QuickDiscoveryStatus to successful",
 			"job_id", id,
 			"status", db.QuickdiscoveryStatusSuccessful,
 			"ci_name", callbackData.Result.CiName,
 			"ci_sysid", callbackData.Result.CiSysid)
 	} else {
+		errorMsg := strings.TrimSpace(callbackData.ErrorMessage)
+		if errorMsg == "" {
+			errorMsg = "Quick Discovery failed!"
+		}
+
+		// Every failed callback is one failed quick discovery attempt. The counter
+		// on the pending server CI decides in the scheduler whether the quick
+		// discovery is retried or an incident is opened.
+		attempts, err := s.mcmpClient.RecordPendingJobCiDiscoveryFailure(job.ID, db.TaggingActionServer, snowClassCmdbCiServer, errorMsg)
+		if err != nil {
+			s.errorLog("Error recording quick discovery failure", "error", err, "job_id", id)
+			sendErrorResponse(w, http.StatusInternalServerError, fmt.Sprintf(errMsgFailedToUpdateJob, err))
+			return
+		}
+
 		job.Status = db.JobStatusQuickdiscoveryFailed
 		job.QuickDiscoveryStatus = db.QuickdiscoveryStatusFailed
-		if callbackData.ErrorMessage != "" {
-			job.Title = replaceErrorPlaceholder(job.ActionErrorTitle, callbackData.ErrorMessage)
-			job.Description = replaceErrorPlaceholder(job.ActionErrorDescription, callbackData.ErrorMessage)
-			job.QuickDiscoveryError = &callbackData.ErrorMessage
-		} else {
-			errorMsg := "Quick Discovery failed!"
-			job.Title = replaceErrorPlaceholder(job.ActionErrorTitle, errorMsg)
-			job.Description = replaceErrorPlaceholder(job.ActionErrorDescription, errorMsg)
-			job.QuickDiscoveryError = &errorMsg
-		}
+		job.Title = replaceErrorPlaceholder(job.ActionErrorTitle, errorMsg)
+		job.Description = replaceErrorPlaceholder(job.ActionErrorDescription, errorMsg)
 		s.debugLog("Setting QuickDiscoveryStatus to failed",
 			"job_id", id,
 			"status", db.QuickdiscoveryStatusFailed,
-			"error_message", callbackData.ErrorMessage)
+			"attempts", attempts,
+			"error_message", errorMsg)
 	}
 
 	// Save updated job
@@ -830,6 +886,21 @@ func (s *Server) handleQuickDiscoveryCallback(w http.ResponseWriter, r *http.Req
 		"job_id", id,
 		"new_status", job.QuickDiscoveryStatus,
 		"success", callbackData.Success)
+}
+
+// isRepeatedQuickDiscoveryCallback reports whether the callback repeats a successful
+// result which was already stored (same CI sys_id on a discovered job CI).
+func isRepeatedQuickDiscoveryCallback(job *db.Job, data QuickDiscoveryCallbackRequest) bool {
+	sysID := strings.TrimSpace(data.Result.CiSysid)
+	if !data.Success || sysID == "" || job.QuickDiscoveryStatus != db.QuickdiscoveryStatusSuccessful {
+		return false
+	}
+	for i := range job.JobCis {
+		if !job.JobCis[i].IsPending() && job.JobCis[i].SnowSysID == sysID {
+			return true
+		}
+	}
+	return false
 }
 
 // handleIncidentCallback processes POST callbacks from the ServiceNow Incident
@@ -890,8 +961,10 @@ func (s *Server) handleIncidentCallback(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	// Validate incident state
-	if err := validateIncident(incident); err != nil {
+	// Validate incident state. A repeated callback for an already closed incident is
+	// accepted as long as it reports the same outcome: ServiceNow sends it again when
+	// the previous request was answered with an error status (see the job update below).
+	if err := validateIncidentCallback(incident, callbackData.Success); err != nil {
 		s.errorLog("Job incident validation failed", "error", err, "incident_id", id)
 		sendErrorResponse(w, http.StatusBadRequest, err.Error())
 		return
@@ -948,55 +1021,91 @@ func (s *Server) handleIncidentCallback(w http.ResponseWriter, r *http.Request) 
 	job, err := s.mcmpClient.FindJobByID(incident.JobID)
 	if err != nil {
 		s.errorLog("Error finding job for incident", "error", err, "job_id", incident.JobID, "incident_id", id)
-		// We don't fail the whole callback here, as the incident itself is already updated.
-		// But we log it as an error.
-	} else {
-		// Update job status based on incident resolution
-		if callbackData.Success {
-			// Incident resolved successfully
-			if job.ChangeStatus == db.ChangeStatusWaitingForIncidentResolution {
+		// The incident is already closed at this point, but the job still waits for its
+		// resolution. The callback must fail so ServiceNow repeats it; otherwise the
+		// job - and with it the still open change request - is left behind.
+		sendErrorResponse(w, http.StatusInternalServerError, fmt.Sprintf(errMsgFailedToUpdateJob, err))
+		return
+	}
+
+	// Update job status based on incident resolution
+	if callbackData.Success {
+		// Incident resolved successfully
+		if job.ChangeStatus == db.ChangeStatusWaitingForIncidentResolution {
+			if incident.RetryOnResolve {
+				// The error could be fixed in ServiceNow -> retry the change creation
+				// on the next scheduler run.
 				job.ChangeStatus = db.ChangeStatusNew
 				job.Status = db.JobStatusNew
-			}
-			if job.QuickDiscoveryStatus == db.QuickdiscoveryStatusWaitingForIncidentResolution {
-				job.QuickDiscoveryStatus = db.QuickdiscoveryStatusNew
-				job.Status = db.JobStatusAwxCompleted
-			}
-			if job.TaggingStatus == db.TaggingStatusWaitingForIncidentResolution {
-				job.TaggingStatus = db.TaggingStatusNew
-				job.Status = db.JobStatusQuickdiscoveryCompleted
-			}
-			if job.AwxStatus == db.AwxStatusWaitingForIncidentResolution {
-				job.AwxStatus = db.AwxStatusIncidentSuccessful
-				job.Status = db.JobStatusAwxCompleted
-			}
-		} else {
-			// Incident resolution failed
-			if job.ChangeStatus == db.ChangeStatusWaitingForIncidentResolution {
-				job.ChangeStatus = db.ChangeStatusIncidentFailed
-				job.Status = db.JobStatusError
-			}
-			if job.QuickDiscoveryStatus == db.QuickdiscoveryStatusWaitingForIncidentResolution {
-				job.QuickDiscoveryStatus = db.QuickdiscoveryStatusIncidentFailed
-				job.Status = db.JobStatusError
-			}
-			if job.TaggingStatus == db.TaggingStatusWaitingForIncidentResolution {
-				job.TaggingStatus = db.TaggingStatusIncidentFailed
-				job.Status = db.JobStatusError
-			}
-			if job.AwxStatus == db.AwxStatusWaitingForIncidentResolution {
-				job.AwxStatus = db.AwxStatusIncidentFailed
-				job.Status = db.JobStatusError
+				s.infoLog("Retrying change creation after incident resolution",
+					"job_id", job.ID, "incident_id", id)
+			} else {
+				// A new attempt would fail again -> finish the job with an error
+				// instead of reopening the change.
+				job.ChangeStatus = db.ChangeStatusFailed
+				job.Status = db.JobStatusFailed
+				errMsg := "Der Change Request konnte nicht erstellt werden."
+				if job.ChangeError != nil && *job.ChangeError != "" {
+					errMsg = *job.ChangeError
+				}
+				job.Title = replaceErrorPlaceholder(job.ActionErrorTitle, errMsg)
+				job.Description = replaceErrorPlaceholder(job.ActionErrorDescription, errMsg)
+				s.infoLog("Incident resolved without retrying change creation", "job_id", job.ID, "incident_id", id)
 			}
 		}
-
-		if err := s.mcmpClient.UpdateJob(job); err != nil {
-			s.errorLog("Error updating job status after incident callback", "error", err, "job_id", job.ID, "incident_id", id)
-			// Again, don't fail the whole request, but log it.
-		} else {
-			s.infoLog("Successfully updated job status after incident callback", "job_id", job.ID, "new_job_status", job.Status)
+		if job.QuickDiscoveryStatus == db.QuickdiscoveryStatusWaitingForIncidentResolution {
+			job.QuickDiscoveryStatus = db.QuickdiscoveryStatusNew
+			job.Status = db.JobStatusAwxCompleted
+		}
+		if job.TaggingStatus == db.TaggingStatusWaitingForIncidentResolution {
+			job.TaggingStatus = db.TaggingStatusNew
+			job.Status = db.JobStatusQuickdiscoveryCompleted
+		}
+		if job.AwxStatus == db.AwxStatusWaitingForIncidentResolution {
+			// The incident was closed as resolved, i.e. the AWX error was fixed in
+			// ServiceNow. incident_successful is only the trigger for the scheduler to
+			// re-read the newest AWX job carrying the MCMP label: the operator may have
+			// started the AWX template again after the fix. The scheduler imports that
+			// job as a NEW cmp.awx_job record (the relation job -> awx_job is 1:n, the
+			// failed record stays untouched) and uses its return values from then on.
+			job.AwxStatus = db.AwxStatusIncidentSuccessful
+			job.Status = db.JobStatusAwxCompleted
+		}
+	} else {
+		// Incident resolution failed: the job is aborted. The status must be
+		// 'incident_failed' and not the generic 'error', because the scheduler
+		// only loads jobs whose status is not one of the terminal ones
+		// (successful, failed, error, canceled, rejected). With 'error' the job
+		// would never be processed again and its change request, which is still
+		// open at this point, would stay open in ServiceNow forever.
+		//
+		// The scheduler closes the change request on its next run and uses the
+		// resolution text of this incident (close_notes) as close note.
+		if job.ChangeStatus == db.ChangeStatusWaitingForIncidentResolution {
+			job.ChangeStatus = db.ChangeStatusIncidentFailed
+			job.Status = db.JobStatusIncidentFailed
+		}
+		if job.QuickDiscoveryStatus == db.QuickdiscoveryStatusWaitingForIncidentResolution {
+			job.QuickDiscoveryStatus = db.QuickdiscoveryStatusIncidentFailed
+			job.Status = db.JobStatusIncidentFailed
+		}
+		if job.TaggingStatus == db.TaggingStatusWaitingForIncidentResolution {
+			job.TaggingStatus = db.TaggingStatusIncidentFailed
+			job.Status = db.JobStatusIncidentFailed
+		}
+		if job.AwxStatus == db.AwxStatusWaitingForIncidentResolution {
+			job.AwxStatus = db.AwxStatusIncidentFailed
+			job.Status = db.JobStatusIncidentFailed
 		}
 	}
+
+	if err := s.mcmpClient.UpdateJob(job); err != nil {
+		s.errorLog("Error updating job status after incident callback", "error", err, "job_id", job.ID, "incident_id", id)
+		// Same reason as above: fail the callback so it is repeated.
+		sendErrorResponse(w, http.StatusInternalServerError, fmt.Sprintf(errMsgFailedToUpdateJob, err))
+		return
+	}
+	s.infoLog("Successfully updated job status after incident callback", "job_id", job.ID, "new_job_status", job.Status)
 
 	// Send success response
 	response := map[string]interface{}{
@@ -1019,6 +1128,28 @@ func validateIncident(incident *db.JobIncident) error {
 		return fmt.Errorf(errMsgInvalidIncidentStatus, db.IncidentStatusOpen, incident.Status)
 	}
 	return nil
+}
+
+// validateIncidentCallback validates whether a callback may be processed. Besides the
+// first callback for an open incident, a repeated callback is accepted when it reports
+// the same outcome. ServiceNow repeats the callback when the previous request was
+// answered with an error status, e.g. because the job update failed. Without this
+// relaxation such a retry would be rejected and the job would stay in
+// waiting_for_incident_resolution forever, leaving its change request open.
+func validateIncidentCallback(incident *db.JobIncident, success bool) error {
+	if err := validateIncident(incident); err == nil {
+		return nil
+	}
+
+	expected := db.IncidentStatusFailed
+	if success {
+		expected = db.IncidentStatusResolved
+	}
+	if incident.Status == expected {
+		return nil
+	}
+
+	return fmt.Errorf(errMsgInvalidIncidentStatus, db.IncidentStatusOpen, incident.Status)
 }
 
 // parseJobIDFromPath extracts and validates the numeric job ID from a callback URL path.
@@ -1253,7 +1384,7 @@ func sendErrorResponse(w http.ResponseWriter, status int, message string) {
 //   - Job's Status must be 'waiting_for_approval'
 func validateChangeJob(job *db.Job) error {
 	if !job.ChangeRequired {
-		return fmt.Errorf(errMsgChangeNotRequired)
+		return errors.New(errMsgChangeNotRequired)
 	}
 	if job.ChangeStatus != db.ChangeStatusWaitingForApproval {
 		return fmt.Errorf(errMsgInvalidChangeStatus,
@@ -1283,8 +1414,8 @@ func validateChangeJob(job *db.Job) error {
 //   - Job's QuickDiscoveryStatus must be 'waiting'
 //   - Job's Status must be 'waiting_for_quickdiscovery'
 func validateQuickDiscoveryJob(job *db.Job) error {
-	if !job.QuickDiscovery && !job.ServerInstallation {
-		return fmt.Errorf(errMsgQuickDiscoveryNotRequired)
+	if !job.HasTaggingActionOfType(db.TaggingActionServer) {
+		return errors.New(errMsgQuickDiscoveryNotRequired)
 	}
 	if job.QuickDiscoveryStatus != db.QuickdiscoveryStatusWaiting {
 		return fmt.Errorf(errMsgInvalidQDStatus,

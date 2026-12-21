@@ -1,13 +1,12 @@
 package processor
 
 import (
-	"encoding/json"
-	"os"
+	"context"
 	"strings"
 	"testing"
 
 	"github.com/it-at-m/mcmp/mcmp-eai-common/pkg/client/snow"
-	"github.com/it-at-m/mcmp/mcmp-eai-snow/pkg/clients/mcmp"
+	"github.com/it-at-m/mcmp/mcmp-eai-common/pkg/logging"
 )
 
 // MockSnowClient implements SnowClientInterface for testing purposes.
@@ -443,10 +442,10 @@ func setupTestData() *MockSnowClient {
 func TestServiceProcessor_ProcessAppServices(t *testing.T) {
 	// Setup test environment with mock data
 	mockClient := setupTestData()
-	processor := NewServiceProcessor(mockClient, false)
+	processor := NewServiceProcessor(mockClient, logging.NewNoOpLogger())
 
 	// Execute the main processing method
-	err := processor.ProcessAppServices()
+	err := processor.ProcessAppServices(context.Background())
 	if err != nil {
 		t.Fatalf("ProcessAppServices() error: %v", err)
 	}
@@ -579,9 +578,9 @@ func TestServiceProcessor_ProcessAppServices(t *testing.T) {
 func TestServiceProcessor_GetSnowData(t *testing.T) {
 	// Setup test environment and execute processing
 	mockClient := setupTestData()
-	processor := NewServiceProcessor(mockClient, false)
+	processor := NewServiceProcessor(mockClient, logging.NewNoOpLogger())
 
-	err := processor.ProcessAppServices()
+	err := processor.ProcessAppServices(context.Background())
 	if err != nil {
 		t.Fatalf("ProcessAppServices() error: %v", err)
 	}
@@ -604,84 +603,143 @@ func TestServiceProcessor_GetSnowData(t *testing.T) {
 	}
 }
 
-// TestServiceProcessor_ExportSnowDataAsJSON tests the JSON export functionality.
-// This test verifies that the processor can correctly serialize processed data
-// to JSON format and that the resulting JSON is valid and contains expected data.
-func TestServiceProcessor_ExportSnowDataAsJSON(t *testing.T) {
-	// Setup test environment and execute processing
+// TestServiceProcessor_Fetch verifies that the processor returns the aggregated
+// export document, which the common datasource serializes and delivers.
+func TestServiceProcessor_Fetch(t *testing.T) {
 	mockClient := setupTestData()
-	processor := NewServiceProcessor(mockClient, false)
+	processor := NewServiceProcessor(mockClient, logging.NewNoOpLogger())
 
-	err := processor.ProcessAppServices()
+	snowData, err := processor.Fetch(context.Background())
 	if err != nil {
-		t.Fatalf("ProcessAppServices() error: %v", err)
+		t.Fatalf("Fetch() error: %v", err)
 	}
-
-	// Export data as JSON string
-	jsonString, err := processor.ExportSnowDataAsJSON()
-	if err != nil {
-		t.Fatalf("ExportSnowDataAsJSON() error: %v", err)
-	}
-
-	// Validate JSON string is not empty
-	if len(jsonString) == 0 {
-		t.Error("JSON string is empty")
-	}
-
-	// Validate JSON can be unmarshalled and contains expected data
-	var snowData mcmp.SnowData
-	err = json.Unmarshal([]byte(jsonString), &snowData)
-	if err != nil {
-		t.Fatalf("JSON unmarshal error: %v", err)
-	}
-
 	if len(snowData.Users) != 4 {
-		t.Errorf("JSON SnowData Users expected 4, got %d", len(snowData.Users))
+		t.Errorf("SnowData Users expected 4, got %d", len(snowData.Users))
+	}
+	if len(snowData.Groups) != 2 {
+		t.Errorf("SnowData Groups expected 2, got %d", len(snowData.Groups))
+	}
+	if len(snowData.CmdbCIs) != 4 {
+		t.Errorf("SnowData CmdbCIs expected 4, got %d", len(snowData.CmdbCIs))
+	}
+	if len(snowData.AppServices) != 2 {
+		t.Errorf("SnowData AppServices expected 2, got %d", len(snowData.AppServices))
 	}
 }
 
-// TestServiceProcessor_ExportSnowDataToFile tests the file export functionality.
-// This test verifies that the processor can write processed data to a JSON file
-// and that the file contains valid JSON with the expected data structure.
-func TestServiceProcessor_ExportSnowDataToFile(t *testing.T) {
-	// Setup test environment and execute processing
-	mockClient := setupTestData()
-	processor := NewServiceProcessor(mockClient, false)
+// namesOf collects a comparable list of sort keys from the given slice.
+func namesOf[T any](items []T, name func(T) string) []string {
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		out = append(out, name(item))
+	}
+	return out
+}
 
-	err := processor.ProcessAppServices()
-	if err != nil {
-		t.Fatalf("ProcessAppServices() error: %v", err)
+// TestSortSnowData verifies that the export document is sorted deterministically:
+// users by user_id, all other entities by name. Ties are broken by sys_id and
+// nested/reference lists are sorted as well.
+func TestSortSnowData(t *testing.T) {
+	data := SnowData{
+		Users: []User{
+			{SysID: "user-3", UserID: "zulu"},
+			{SysID: "user-1", UserID: "alpha"},
+			{SysID: "user-2", UserID: "mike"},
+		},
+		Groups: []Group{
+			{SysID: "group-2", Name: "Development", Members: []string{"user-3", "user-1"}},
+			{SysID: "group-1", Name: "IT Operations"},
+		},
+		CmdbCIs: []ServerCI{
+			{SysID: "ci-2", Name: "Server-002", AppServiceNumbers: []string{"APP002", "APP001"}},
+			{SysID: "ci-1", Name: "Server-001"},
+		},
+		AppServices: []AppService{
+			{SysID: "app-2", Name: "Test App Service 2", ServerCIs: []string{"ci-2", "ci-1"}},
+			{SysID: "app-1", Name: "Test App Service 1"},
+		},
+		KubernetesClusterCIs: []KubernetesClusterCI{
+			{
+				SysID: "cluster-b",
+				Name:  "cluster-b",
+				KubernetesNamespaceCIs: []KubernetesNamespaceCI{
+					{SysID: "ns-2", Name: "ns-b"},
+					{SysID: "ns-1", Name: "ns-a"},
+				},
+			},
+			{SysID: "cluster-a", Name: "cluster-a"},
+		},
+		StorageVolumeCIs:    []StorageCI{{SysID: "vol-2", Name: "vol-b"}, {SysID: "vol-1", Name: "vol-a"}},
+		DatabaseInstanceCIs: []DatabaseCI{{SysID: "db-2", Name: "db-b"}, {SysID: "db-1", Name: "db-a"}},
 	}
 
-	// Define test file name and ensure cleanup
-	testFileName := "test_snowdata_export.json"
-	defer os.Remove(testFileName)
+	sortSnowData(&data)
 
-	// Export data to file
-	err = processor.ExportSnowDataToFile(testFileName)
-	if err != nil {
-		t.Fatalf("ExportSnowDataToFile() error: %v", err)
-	}
+	t.Run("Users sorted by user_id", func(t *testing.T) {
+		got := strings.Join(namesOf(data.Users, func(u User) string { return u.UserID }), ",")
+		if want := "alpha,mike,zulu"; got != want {
+			t.Errorf("users order = %q, want %q", got, want)
+		}
+	})
 
-	// Verify file was created
-	if _, err := os.Stat(testFileName); os.IsNotExist(err) {
-		t.Fatalf("Export file %s was not created", testFileName)
-	}
+	t.Run("Entities sorted by name", func(t *testing.T) {
+		if got, want := strings.Join(namesOf(data.Groups, func(g Group) string { return g.Name }), ","), "Development,IT Operations"; got != want {
+			t.Errorf("groups order = %q, want %q", got, want)
+		}
+		if got, want := strings.Join(namesOf(data.CmdbCIs, func(ci ServerCI) string { return ci.Name }), ","), "Server-001,Server-002"; got != want {
+			t.Errorf("cis order = %q, want %q", got, want)
+		}
+		if got, want := strings.Join(namesOf(data.AppServices, func(a AppService) string { return a.Name }), ","), "Test App Service 1,Test App Service 2"; got != want {
+			t.Errorf("app services order = %q, want %q", got, want)
+		}
+		if got, want := strings.Join(namesOf(data.KubernetesClusterCIs, func(c KubernetesClusterCI) string { return c.Name }), ","), "cluster-a,cluster-b"; got != want {
+			t.Errorf("kubernetes clusters order = %q, want %q", got, want)
+		}
+		if got, want := strings.Join(namesOf(data.StorageVolumeCIs, func(s StorageCI) string { return s.Name }), ","), "vol-a,vol-b"; got != want {
+			t.Errorf("storage volumes order = %q, want %q", got, want)
+		}
+		if got, want := strings.Join(namesOf(data.DatabaseInstanceCIs, func(d DatabaseCI) string { return d.Name }), ","), "db-a,db-b"; got != want {
+			t.Errorf("database instances order = %q, want %q", got, want)
+		}
+	})
 
-	// Read and validate file contents
-	fileContent, err := os.ReadFile(testFileName)
-	if err != nil {
-		t.Fatalf("Error reading export file: %v", err)
-	}
+	t.Run("Nested and reference lists sorted", func(t *testing.T) {
+		// The clusters themselves are sorted by name, so look up by sys_id instead
+		// of relying on the original slice position.
+		var cluster *KubernetesClusterCI
+		for i := range data.KubernetesClusterCIs {
+			if data.KubernetesClusterCIs[i].SysID == "cluster-b" {
+				cluster = &data.KubernetesClusterCIs[i]
+			}
+		}
+		if cluster == nil {
+			t.Fatal("cluster cluster-b not found")
+		}
 
-	// Validate file contains valid JSON with expected data
-	var snowData mcmp.SnowData
-	err = json.Unmarshal(fileContent, &snowData)
-	if err != nil {
-		t.Fatalf("JSON unmarshal of export file error: %v", err)
-	}
+		if got, want := strings.Join(namesOf(cluster.KubernetesNamespaceCIs, func(n KubernetesNamespaceCI) string { return n.Name }), ","), "ns-a,ns-b"; got != want {
+			t.Errorf("namespace order = %q, want %q", got, want)
+		}
+		if got, want := strings.Join(data.Groups[0].Members, ","), "user-1,user-3"; got != want {
+			t.Errorf("group members = %q, want %q", got, want)
+		}
+		if got, want := strings.Join(data.CmdbCIs[1].AppServiceNumbers, ","), "APP001,APP002"; got != want {
+			t.Errorf("app service numbers = %q, want %q", got, want)
+		}
+		if got, want := strings.Join(data.AppServices[1].ServerCIs, ","), "ci-1,ci-2"; got != want {
+			t.Errorf("server cis = %q, want %q", got, want)
+		}
+	})
 
-	if len(snowData.AppServices) != 2 {
-		t.Errorf("Export file SnowData AppServices expected 2, got %d", len(snowData.AppServices))
-	}
+	t.Run("Name ties broken by sys_id", func(t *testing.T) {
+		tied := SnowData{
+			CmdbCIs: []ServerCI{
+				{SysID: "ci-b", Name: "Server-001"},
+				{SysID: "ci-a", Name: "Server-001"},
+			},
+		}
+		sortSnowData(&tied)
+		if got, want := tied.CmdbCIs[0].SysID, "ci-a"; got != want {
+			t.Errorf("first CI sys_id = %q, want %q", got, want)
+		}
+	})
 }

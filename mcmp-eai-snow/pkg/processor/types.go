@@ -1,27 +1,10 @@
-package mcmp
+package processor
 
 import (
-	"net/http"
-
 	"github.com/it-at-m/mcmp/mcmp-eai-common/pkg/app"
-	"github.com/it-at-m/mcmp/mcmp-eai-common/pkg/logging"
 )
 
 type (
-	// HTTPClient defines the interface for HTTP client operations
-	// This interface enables dependency injection and testing with mock implementations
-	HTTPClient interface {
-		Do(req *http.Request) (*http.Response, error)
-	}
-
-	// Client represents an MCMP API client with HTTP communication capabilities and OAuth2 support
-	// It encapsulates the HTTP client configuration, OAuth2 authentication, and debug logging functionality
-	Client struct {
-		*logging.DebugLogger            // Embedded debug logger for request/response monitoring
-		httpClient           HTTPClient // HTTP client implementation for API calls (OAuth2-enabled)
-		debug                bool       // Debug flag to enable verbose logging
-	}
-
 	SnowData struct {
 		EaiInfo                app.EaiMetadata       `json:"eai_info"`
 		Users                  []User                `json:"users"`

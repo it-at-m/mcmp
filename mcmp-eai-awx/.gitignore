@@ -23,4 +23,7 @@ tags
 [._]*.un~
 mcmp-eai-awx
 mcmp-eai-awx.toml
+coverage.out
+coverage.html
+*.coverprofile
 

@@ -1,8 +1,10 @@
 package processor
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -48,7 +50,12 @@ type Config struct {
 	WindowsMaintenanceModeInventoryId int    `mapstructure:"WindowsMaintenanceModeInventoryId"`
 }
 
-func (c *Config) Validate() error {
+// IsEnabled and Validate use value receivers so Config itself satisfies
+// runner.SourceConfig. runner.Active operates on []T and can therefore not
+// reach pointer-receiver methods.
+func (c Config) IsEnabled() bool { return c.Enabled }
+
+func (c Config) Validate() error {
 	if !c.Enabled {
 		return nil
 	}
@@ -90,7 +97,7 @@ func NewProcessor(cfg Config, logger logging.Logger) (*Processor, error) {
 }
 
 func (p *Processor) Fetch(ctx context.Context) (*AWXExport, error) {
-	p.logger.Info("Starting AWX inventory discovery", "endpoint", p.cfg.ApiEndpoint)
+	p.logger.Info("Starting AWX inventory discovery", logging.KeyEndpoint, p.cfg.ApiEndpoint)
 
 	export := &AWXExport{
 		LinuxHosts:                  make([]InventoryHost, 0),
@@ -207,5 +214,13 @@ func (p *Processor) processHosts(results []*awx.Host, target *[]InventoryHost, h
 			})
 		}
 	}
+
+	slices.SortFunc(*target, func(a, b InventoryHost) int {
+		if c := cmp.Compare(strings.ToLower(a.FQDN), strings.ToLower(b.FQDN)); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.FQDN, b.FQDN)
+	})
+
 	p.logger.Debug("Processed hosts", "type", hostType, "count", len(*target))
 }

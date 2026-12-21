@@ -1,0 +1,52 @@
+[GENERAL]
+TimeoutSeconds = 600  # Maximum duration for the whole run (required, must be > 0)
+# MaxWorkers   = 8    # Max. concurrent sources (default: 8)
+# LockEnabled  = true # Single-instance lock. Default: true
+# ExportDir    = "/var/lib/mcmp-eai-db-mariadb"  # Optional target directory for export files
+
+[LOGGING]
+Level      = "INFO"   # Log level: DEBUG, INFO, WARN, ERROR
+Output     = "file"   # Output destination: console, file, both
+Format     = "plain"  # Output format: text, json, plain
+Filename   = "/var/log/mcmp-eai-db-mariadb.log"
+MaxSize    = 10       # Maximum file size in MB before rotation
+MaxBackups = 7        # Number of old log files to retain
+MaxAge     = 30       # Maximum age in days for log files
+Compress   = true     # Compress rotated log files
+
+# Discovery backend: DatabaseServerEndpoint provides the list of MariaDB
+# servers that are queried and reported.
+[[MCMP]]
+Enabled                = true
+OAuthUrl               = 'http://kubernetes.docker.internal:8100/auth'
+OAuthRealm             = 'local_realm'
+OAuthClientId          = 'local'
+OAuthClientSecret      = 'client_secret'
+ApiEndpoint            = 'http://mcmp1.example.org/clients/eai-backend-service/db/mariadb/import'
+DiscoveryBackend       = true
+DatabaseServerEndpoint = 'http://mcmp1.example.org/clients/eai-backend-service/db/mariadb/servers'
+
+# Additional delivery target (no discovery).
+[[MCMP]]
+Enabled           = true
+OAuthUrl          = 'http://kubernetes.docker.internal:8100/auth'
+OAuthRealm        = 'local_realm'
+OAuthClientId     = 'local'
+OAuthClientSecret = 'client_secret'
+ApiEndpoint       = 'https://mcmp2.example.org/clients/eai-backend-service/db/mariadb/import'
+DiscoveryBackend  = false
+
+[PROCESSOR]
+WorkerCount      = 10   # Number of parallel database workers
+QueryConcurrency = 5    # Max. concurrent queries per server (optional)
+User             = '<USERNAME>'
+Password         = '<PASSWORD>'
+Port             = 3306 # Optional, defaults to 3306
+
+# TLS for the database connection. Unset = keep the go-sql-driver default (plaintext).
+# disable     – no TLS at all
+# require     – encrypted, certificate NOT verified
+# verify-ca   – encrypted, verified against the system roots
+# verify-full – same as verify-ca (the driver always checks the hostname)
+# "allow" and "prefer" are not supported by this adapter.
+# SSLMode = "verify-full"

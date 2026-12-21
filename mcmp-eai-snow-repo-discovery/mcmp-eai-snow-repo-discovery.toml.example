@@ -1,4 +1,14 @@
 # =============================================================================
+# General Configuration
+# =============================================================================
+[GENERAL]
+TimeoutSeconds = 600  # Maximum duration for the whole run (required, must be > 0)
+# MaxWorkers          = 8    # Max. concurrent sources (default: 8)
+# LockEnabled         = true # Single-instance lock. Default: true
+# RequireMCMPEndpoint = true # Fail if no active MCMP backend is configured. Default: true
+# ExportDir           = "/var/lib/mcmp-eai-snow-repo-discovery"  # Optional target directory for export files
+
+# =============================================================================
 # Logging Configuration
 # =============================================================================
 [LOGGING]
@@ -16,6 +26,7 @@ Compress   = true     # Compress rotated log files
 # OAuth2 client credentials for authentication with the MCMP backend
 # =============================================================================
 [[MCMP]]
+Enabled           = true
 OAuthUrl          = 'http://kubernetes1.docker.internal:8100/auth'
 OAuthRealm        = 'local_realm'
 OAuthClientId     = 'local'
@@ -23,6 +34,7 @@ OAuthClientSecret = 'client_secret'
 ApiEndpoint       = 'http://mcmp1.example.org/clients/eai-backend-service/repo/import'
 
 [[MCMP]]
+Enabled           = true
 OAuthUrl          = 'http://kubernetes2.docker.internal:8100/auth'
 OAuthRealm        = 'local_realm'
 OAuthClientId     = 'local'
@@ -45,9 +57,9 @@ WaitBetweenRequests = "2s"  # Optional: Pause between requests (e.g. "500ms", "1
 # Linux Repo Configuration
 # =============================================================================
 [[REPO]]
-Enabled              = false
-RepoUrl              = "https://repo1.example.com"
+Enabled = true
+RepoUrl = "https://repo1.example.com"
 
 [[REPO]]
-Enabled              = false
-RepoUrl              = "https://repo2.example.com"
+Enabled = false
+RepoUrl = "https://repo2.example.com"

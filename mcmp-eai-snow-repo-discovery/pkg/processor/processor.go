@@ -91,29 +91,22 @@ func (p *Processor) Fetch(ctx context.Context) (*RepoExport, error) {
 		}
 
 		if p.snowClient != nil {
-			resp, err := p.snowClient.IdentifyReconcilePackageRepository(ctx, r.Name)
+			ci, err := p.snowClient.IdentifyReconcilePackageRepository(ctx, r.Name)
 			if err != nil {
 				p.logger.Error("ServiceNow reconciliation failed", "repo", r.Name, "error", err)
 				status.DiscoverySuccess = false
 				hasErrors = true
-			} else if resp != nil {
-				if resp.Result.HasError {
-					p.logger.Error("ServiceNow reconciliation returned error in result", "repo", r.Name)
+			} else {
+				status.SysId = ci.SysId
+				status.OperationStatus = ci.Operation
+				status.ClassName = ci.ClassName
+				status.ErrorCount = ci.ErrorCount
+				status.WarningCount = ci.WarningCount
+
+				if ci.HasErrors() {
+					p.logger.Error("ServiceNow reconciliation returned errors for CI", "repo", r.Name)
 					status.DiscoverySuccess = false
 					hasErrors = true
-				}
-				if len(resp.Result.Items) > 0 {
-					item := resp.Result.Items[0]
-					status.SysId = item.SysId
-					status.OperationStatus = item.Operation
-					status.ClassName = item.ClassName
-					status.ErrorCount = item.ErrorCount
-					status.WarningCount = item.WarningCount
-
-					if item.ErrorCount > 0 {
-						status.DiscoverySuccess = false
-						hasErrors = true
-					}
 				}
 			}
 		}

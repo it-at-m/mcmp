@@ -1,21 +1,49 @@
 [GENERAL]
-Debug = false
+TimeoutSeconds = 600  # Maximum duration for the whole run (required, must be > 0)
+# MaxWorkers         = 8    # Max. concurrent sources (default: 8)
+# LockEnabled        = true # Single-instance lock. Default: true
+# RequireMCMPEndpoint = true # Fail if no active MCMP backend is configured. Default: true
+# ExportDir          = "/var/lib/mcmp-eai-foreman"  # Optional target directory for export files
 
+[LOGGING]
+Level      = "INFO"   # Log level: DEBUG, INFO, WARN, ERROR
+Output     = "file"   # Output destination: console, file, both
+Format     = "plain"  # Output format: text, json, plain
+Filename   = "/var/log/mcmp-eai-foreman.log"
+MaxSize    = 10       # Maximum file size in MB before rotation
+MaxBackups = 7        # Number of old log files to retain
+MaxAge     = 30       # Maximum age in days for log files
+Compress   = true     # Compress rotated log files
+
+# Every [[FOREMAN]] block is its own data source: one export file and one
+# delivery to every active MCMP backend. Enabled defaults to false.
 [[FOREMAN]]
+Enabled         = true
 Username        = 'user'
 Password        = '********************'
 ApiEndpoint     = 'https://foreman1.example.com/api'
-ParallelQueries = 3
+ParallelQueries = 3    # 1..5 concurrent detail requests; invalid values fall back to 3
+# InsecureSkipVerify = false # Only for lab instances with self-signed certificates
 
 [[FOREMAN]]
+Enabled         = false
 Username        = 'user'
 Password        = '********************'
 ApiEndpoint     = 'https://foreman2.example.com/api'
 ParallelQueries = 3
 
-[MCMP]
+[[MCMP]]
+Enabled           = true
 OAuthUrl          = 'http://kubernetes.docker.internal:8100/auth'
 OAuthRealm        = 'local_realm'
 OAuthClientId     = 'local'
 OAuthClientSecret = 'client_secret'
-ApiEndpoint       = 'http://localhost:8080/clients/eai-backend-service/foreman/import'
+ApiEndpoint       = 'http://mcmp1.example.org/clients/eai-backend-service/foreman/import'
+
+[[MCMP]]
+Enabled           = true
+OAuthUrl          = 'http://kubernetes.docker.internal:8100/auth'
+OAuthRealm        = 'local_realm'
+OAuthClientId     = 'local'
+OAuthClientSecret = 'client_secret'
+ApiEndpoint       = 'https://mcmp2.example.org/clients/eai-backend-service/foreman/import'

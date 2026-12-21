@@ -68,7 +68,7 @@ func (s *SiemLogger) Close() error {
 	return errors.Join(errs...)
 }
 
-func (s *SiemLogger) LogAuthSuccess(username, remoteIp string, authorities []string, details string) {
+func (s *SiemLogger) LogAuthSuccess(username, remoteIP string, authorities []string, details string) {
 	additionalFields := make(map[string]string)
 	additionalFields["act"] = "Authentication Success"
 	additionalFields["outcome"] = "Success"
@@ -78,11 +78,11 @@ func (s *SiemLogger) LogAuthSuccess(username, remoteIp string, authorities []str
 	if details != "" {
 		additionalFields["details"] = details
 	}
-	s.logCefEvent("100", "Login Success", 0, username, remoteIp,
-		fmt.Sprintf("User %s logged in successfully from %s", username, remoteIp), additionalFields)
+	s.logCefEvent("100", "Login Success", 0, username, remoteIP,
+		fmt.Sprintf("User %s logged in successfully from %s", username, remoteIP), additionalFields)
 }
 
-func (s *SiemLogger) LogAuthFailure(username, remoteIp, errorMsg, details string) {
+func (s *SiemLogger) LogAuthFailure(username, remoteIP, errorMsg, details string) {
 	additionalFields := make(map[string]string)
 	additionalFields["act"] = "Authentication Failure"
 	additionalFields["outcome"] = "Failure"
@@ -92,19 +92,19 @@ func (s *SiemLogger) LogAuthFailure(username, remoteIp, errorMsg, details string
 	if details != "" {
 		additionalFields["details"] = details
 	}
-	s.logCefEvent("200", "Login Failed", 7, username, remoteIp,
-		fmt.Sprintf("User %s login failed from %s", username, remoteIp), additionalFields)
+	s.logCefEvent("200", "Login Failed", 7, username, remoteIP,
+		fmt.Sprintf("User %s login failed from %s", username, remoteIP), additionalFields)
 }
 
-func (s *SiemLogger) LogAdminAccess(username, remoteIp string) {
-	s.logCefEvent("400", "Admin Access Granted", 6, username, remoteIp, "User granted admin privileges", nil)
+func (s *SiemLogger) LogAdminAccess(username, remoteIP string) {
+	s.logCefEvent("400", "Admin Access Granted", 6, username, remoteIP, "User granted admin privileges", nil)
 }
 
-func (s *SiemLogger) LogSecurityError(username, remoteIp, errorMsg string) {
-	s.logCefEvent("500", "Security Error", 8, username, remoteIp, errorMsg, nil)
+func (s *SiemLogger) LogSecurityError(username, remoteIP, errorMsg string) {
+	s.logCefEvent("500", "Security Error", 8, username, remoteIP, errorMsg, nil)
 }
 
-func (s *SiemLogger) LogVmStatusChange(identifier, username, hostname, appService, appServiceNumber, changeNumber, jobNumber, message string) {
+func (s *SiemLogger) LogVMStatusChange(identifier, username, hostname, appService, appServiceNumber, changeNumber, jobNumber, message string) {
 	additionalFields := make(map[string]string)
 	if hostname != "" {
 		additionalFields["dhost"] = hostname
@@ -125,7 +125,7 @@ func (s *SiemLogger) LogVmStatusChange(identifier, username, hostname, appServic
 }
 
 // logCefEvent builds one CEF event and hands it to both sink groups.
-func (s *SiemLogger) logCefEvent(signatureId, eventName string, severity int, username, remoteIp, message string, additionalFields map[string]string) {
+func (s *SiemLogger) logCefEvent(signatureID, eventName string, severity int, username, remoteIP, message string, additionalFields map[string]string) {
 	if s == nil || !s.enabled {
 		return
 	}
@@ -145,7 +145,7 @@ func (s *SiemLogger) logCefEvent(signatureId, eventName string, severity int, us
 	sb.WriteString("|")
 	sb.WriteString(DeviceVersion)
 	sb.WriteString("|")
-	sb.WriteString(s.escapeCefField(signatureId))
+	sb.WriteString(s.escapeCefField(signatureID))
 	sb.WriteString("|")
 	sb.WriteString(s.escapeCefField(eventName))
 	sb.WriteString("|")
@@ -158,9 +158,9 @@ func (s *SiemLogger) logCefEvent(signatureId, eventName string, severity int, us
 		sb.WriteString(s.escapeCefExtension(username))
 		sb.WriteString(" ")
 	}
-	if remoteIp != "" {
+	if remoteIP != "" {
 		sb.WriteString("src=")
-		sb.WriteString(s.escapeCefExtension(remoteIp))
+		sb.WriteString(s.escapeCefExtension(remoteIP))
 		sb.WriteString(" ")
 	}
 

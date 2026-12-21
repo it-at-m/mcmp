@@ -1,0 +1,10 @@
+version: "2"
+linters:
+  settings:
+    staticcheck:
+      checks:
+        - "all"
+        - "-ST1005"   # Fehlertexte enden hier bewusst mit Punkt
+        - "-QF1002"   # verschachtelte if-Ketten sind lesbarer als Switch
+        - "-QF1003"
+        - "-QF1012"   # WriteString(fmt.Sprintf(...)) ist gewollt

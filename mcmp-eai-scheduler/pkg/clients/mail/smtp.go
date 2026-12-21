@@ -1,3 +1,6 @@
+// Package mail sends the transactional notification mails of the scheduler over
+// SMTP. It enforces STARTTLS with TLS 1.2 or newer and authenticates via the LOGIN
+// mechanism, which the configured relay requires.
 package mail
 
 import (

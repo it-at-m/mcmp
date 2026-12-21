@@ -3,7 +3,7 @@ module github.com/it-at-m/mcmp/mcmp-eai-db-base
 go 1.27.4
 
 require (
-	github.com/it-at-m/mcmp/mcmp-eai-common v0.0.0-20261031151148-3c35431aad4d
+	github.com/it-at-m/mcmp/mcmp-eai-common v0.0.0-20261115183231-f77103e455a3
 	golang.org/x/sync v0.24.0
 )
 

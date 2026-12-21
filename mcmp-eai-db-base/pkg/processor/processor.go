@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -25,7 +24,14 @@ var (
 type (
 	Server struct {
 		FQDN string
-		PDB  string // Oracle
+		SID  string // Oracle container SID
+		PDB  string // Oracle PDB (service name)
+
+		// Cluster carries optional cluster-wide query results discovered
+		// during server resolution (e.g. Oracle RAC instance topology).
+		// They are merged into the per-database results, reported once per
+		// PDB target.
+		Cluster []QueryResult
 	}
 
 	ServerProvider interface {
@@ -35,6 +41,9 @@ type (
 	ServerProviderFunc func(ctx context.Context) ([]Server, error)
 
 	Dialect interface {
+		// Name is the logical database type, e.g. "mariadb" or "postgres".
+		Name() string
+		// DriverName is the registered database/sql driver name.
 		DriverName() string
 		DSN(server Server) string
 		Queries() []NamedQuery
@@ -46,7 +55,8 @@ type (
 	}
 
 	Config struct {
-		WorkerCount int
+		WorkerCount      int `mapstructure:"WorkerCount"`
+		QueryConcurrency int `mapstructure:"QueryConcurrency"`
 	}
 
 	Processor struct {
@@ -68,6 +78,7 @@ type (
 
 	DatabaseMetrics struct {
 		FQDN      string        `json:"fqdn"`
+		SID       string        `json:"sid,omitempty"`
 		PDB       string        `json:"pdb,omitempty"`
 		Type      string        `json:"type,omitempty"`
 		StartTime time.Time     `json:"startTime"`
@@ -80,6 +91,11 @@ type (
 		QueryName string           `json:"queryName"`
 		Duration  time.Duration    `json:"duration"`
 		Rows      []map[string]any `json:"rows"`
+	}
+
+	serverDuration struct {
+		fqdn     string
+		duration time.Duration
 	}
 )
 
@@ -149,6 +165,14 @@ func (p *Processor) FetchDatabaseMetrics(ctx context.Context) (*Export, error) {
 		export.Status = "ERROR"
 	}
 
+	// Stable output: the concurrent workers finish in arbitrary order.
+	sort.Slice(export.Databases, func(i, j int) bool {
+		if export.Databases[i].FQDN != export.Databases[j].FQDN {
+			return export.Databases[i].FQDN < export.Databases[j].FQDN
+		}
+		return export.Databases[i].PDB < export.Databases[j].PDB
+	})
+
 	p.printStatistics(export.Databases)
 
 	return export, nil
@@ -173,29 +197,44 @@ func (p *Processor) processDatabase(ctx context.Context, server Server) (Databas
 	}
 	defer db.Close()
 
+	// Fail fast instead of discovering connection problems on the first query.
+	if err := db.PingContext(ctx); err != nil {
+		return DatabaseMetrics{}, fmt.Errorf("failed to connect to %s: %w", server.FQDN, err)
+	}
+
+	// Fetch the queries only once; each call may allocate a fresh slice.
+	queries := p.dialect.Queries()
+
 	startTime := time.Now()
 	metrics := DatabaseMetrics{
 		FQDN:      server.FQDN,
+		SID:       server.SID,
 		PDB:       server.PDB,
+		Type:      p.dialect.Name(),
 		StartTime: startTime,
-		Data:      make([]QueryResult, len(p.dialect.Queries())),
+		Data:      make([]QueryResult, len(queries)),
 	}
 
-	var g errgroup.Group
-	g.SetLimit(5)
+	// WithContext cancels the remaining queries as soon as one of them fails.
+	g, gCtx := errgroup.WithContext(ctx)
+	if p.config.QueryConcurrency > 0 {
+		g.SetLimit(p.config.QueryConcurrency)
+	}
 
-	queries := p.dialect.Queries()
 	for i := range queries {
 		q := queries[i]
 
 		g.Go(func() error {
-			rows, err := queryRows(ctx, db, q.SQL)
+			queryStart := time.Now()
+			rows, err := queryRows(gCtx, db, q.SQL)
 			if err != nil {
-				cleanErr := strings.ReplaceAll(err.Error(), "\n", " ")
-				cleanErr = strings.ReplaceAll(cleanErr, "\r", " ")
-				return fmt.Errorf("query %s failed for %s: %s", q.Name, server.FQDN, cleanErr)
+				return fmt.Errorf("query %s failed for %s: %s", q.Name, server.FQDN, sanitizeError(err))
 			}
-			metrics.Data[i] = QueryResult{QueryName: q.Name, Rows: rows}
+			metrics.Data[i] = QueryResult{
+				QueryName: q.Name,
+				Rows:      rows,
+				Duration:  time.Since(queryStart),
+			}
 			return nil
 		})
 	}
@@ -203,9 +242,19 @@ func (p *Processor) processDatabase(ctx context.Context, server Server) (Databas
 	if err := g.Wait(); err != nil {
 		return DatabaseMetrics{}, err
 	}
+	// Cluster-wide results discovered during resolution (e.g. Oracle RAC
+	// instances) are appended after the per-database queries.
+	metrics.Data = append(metrics.Data, server.Cluster...)
 	metrics.EndTime = time.Now()
 	metrics.Duration = metrics.EndTime.Sub(startTime)
 	return metrics, nil
+}
+
+// QueryRows executes query against db and returns the rows as JSON friendly
+// maps, mirroring the per-database query path. It is used by server resolution
+// hooks (e.g. Oracle) that run detection queries on the container connection.
+func QueryRows(ctx context.Context, db *sql.DB, query string) ([]map[string]any, error) {
+	return queryRows(ctx, db, query)
 }
 
 func queryRows(ctx context.Context, db *sql.DB, query string) ([]map[string]any, error) {
@@ -215,45 +264,55 @@ func queryRows(ctx context.Context, db *sql.DB, query string) ([]map[string]any,
 	}
 	defer rows.Close()
 
-	cols, _ := rows.Columns()
-	var result []map[string]any
+	cols, err := rows.Columns()
+	if err != nil {
+		return nil, fmt.Errorf("failed to read column names: %w", err)
+	}
 
+	var result []map[string]any
 	for rows.Next() {
 		values := make([]any, len(cols))
 		ptrs := make([]any, len(cols))
 		for i := range values {
 			ptrs[i] = &values[i]
 		}
+		// Dropping the row silently would corrupt the report without any trace.
 		if err := rows.Scan(ptrs...); err != nil {
-			continue
+			return nil, fmt.Errorf("failed to scan row: %w", err)
 		}
 
 		m := make(map[string]any, len(cols))
 		for i, name := range cols {
-			key := strings.ToLower(name)
-			val := values[i]
-			if val == nil {
-				m[key] = nil
-				continue
-			}
-			var s string
-			switch v := val.(type) {
-			case []byte:
-				s = string(v)
-			default:
-				s = fmt.Sprintf("%v", v)
-			}
-			if n, err := strconv.ParseInt(s, 10, 64); err == nil {
-				m[key] = n
-			} else if f, err := strconv.ParseFloat(s, 64); err == nil {
-				m[key] = f
-			} else {
-				m[key] = s
-			}
+			m[strings.ToLower(name)] = convertValue(values[i])
 		}
 		result = append(result, m)
 	}
 	return result, rows.Err()
+}
+
+// convertValue maps a raw driver value to a JSON friendly Go value.
+// Values are deliberately not reinterpreted: a column that the database
+// reports as text stays text, even if its content looks numeric.
+func convertValue(v any) any {
+	switch t := v.(type) {
+	case nil:
+		return nil
+	case []byte:
+		return string(t)
+	case time.Time:
+		return t.Format(time.RFC3339Nano)
+	default:
+		return v
+	}
+}
+
+// sanitizeError collapses an error into a single log line without
+// changing its meaning.
+func sanitizeError(err error) string {
+	if err == nil {
+		return ""
+	}
+	return strings.Join(strings.Fields(strings.ReplaceAll(err.Error(), "\r", " ")), " ")
 }
 
 func (p *Processor) printStatistics(databases []DatabaseMetrics) {
@@ -263,62 +322,31 @@ func (p *Processor) printStatistics(databases []DatabaseMetrics) {
 		return
 	}
 
-	var minDuration time.Duration
-	var maxDuration time.Duration
-	var fastestServer string
-	var slowestServers []struct {
-		fqdn     string
-		duration time.Duration
-	}
-
-	minDuration = databases[0].Duration
-	maxDuration = databases[0].Duration
-	fastestServer = databases[0].FQDN
-	if databases[0].PDB != "" {
-		fastestServer = databases[0].FQDN + " (PDB: " + databases[0].PDB + ")"
-	}
-
-	allServers := make([]struct {
-		fqdn     string
-		duration time.Duration
-	}, 0, len(databases))
-
+	allServers := make([]serverDuration, 0, len(databases))
 	for _, db := range databases {
-		serverName := db.FQDN
+		name := db.FQDN
 		if db.PDB != "" {
-			serverName = db.FQDN + " (PDB: " + db.PDB + ")"
+			name = db.FQDN + " (PDB: " + db.PDB + ")"
 		}
-
-		allServers = append(allServers, struct {
-			fqdn     string
-			duration time.Duration
-		}{serverName, db.Duration})
-
-		if db.Duration < minDuration {
-			minDuration = db.Duration
-			fastestServer = serverName
-		}
-		if db.Duration > maxDuration {
-			maxDuration = db.Duration
-		}
+		allServers = append(allServers, serverDuration{fqdn: name, duration: db.Duration})
 	}
 
 	sort.Slice(allServers, func(i, j int) bool {
 		return allServers[i].duration > allServers[j].duration
 	})
 
-	slowestCount := min(len(allServers), 10)
-	slowestServers = allServers[:slowestCount]
+	fastest := allServers[len(allServers)-1]
+	slowest := allServers[0]
 
 	p.logger.Info("=== DATABASE QUERY STATISTICS ===")
-	p.logger.Info("Total databases processed", "count", len(databases))
-	p.logger.Info("Fastest query time", "duration", minDuration)
-	p.logger.Info("Slowest query time", "duration", maxDuration)
-	p.logger.Info("Fastest server", "server", fastestServer, "duration", minDuration)
+	p.logger.Info("Total databases processed", "count", len(allServers))
+	p.logger.Info("Fastest database time", "duration", fastest.duration, "database", fastest.fqdn)
+	p.logger.Info("Slowest database time", "duration", slowest.duration, "database", slowest.fqdn)
 
-	p.logger.Info("Top 10 slowest servers:")
-	for i, server := range slowestServers {
-		p.logger.Info("", "rank", i+1, "server", server.fqdn, "duration", server.duration)
+	limit := min(len(allServers), 10)
+	p.logger.Info("Slowest databases", "count", limit)
+	for i, server := range allServers[:limit] {
+		p.logger.Info("Slow database entry", "rank", i+1, "database", server.fqdn, "duration", server.duration)
 	}
 	p.logger.Info("=== END STATISTICS ===")
 }

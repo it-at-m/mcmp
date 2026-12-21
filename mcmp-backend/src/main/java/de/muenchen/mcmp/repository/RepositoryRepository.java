@@ -92,44 +92,48 @@ public interface RepositoryRepository extends JpaRepository<Repository, Long> {
                                                   @Param("username") String username,
                                                   @Param("isAdmin") boolean isAdmin);
 
-    @Query(value = "SELECT name, id FROM cmp.repository", nativeQuery = true)
+    @Query(value = "SELECT name, id FROM cmp.repository WHERE repository_name IS NULL", nativeQuery = true)
     List<RepositoryIdByName> findAllIdsByName();
 
-    @Query(value = "SELECT id FROM cmp.repository WHERE name = :name", nativeQuery = true)
+    @Query(value = "SELECT id FROM cmp.repository WHERE name = :name AND repository_name IS NULL", nativeQuery = true)
     Optional<Long> findIdByName(@Param("name") String name);
 
 
     @Modifying
     @Transactional
     @Query(value = """
-            INSERT INTO cmp.repository (name, lock_status)
-            VALUES (:name, 'LOCKED')
-            ON CONFLICT (name) DO NOTHING
-            """, nativeQuery = true)
+                INSERT INTO cmp.repository (name, lock_status)
+                VALUES (:name, 'LOCKED')
+                ON CONFLICT (name) WHERE repository_name IS NULL DO NOTHING
+                """, nativeQuery = true)
     void insertIfNotExists(@Param("name") String name);
 
     @Modifying
     @Transactional
     @Query(value = """
-            INSERT INTO cmp.repository (name, repository_url, lock_status, created_at, updated_at)
-            VALUES (:name, :url, :lockStatus, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-            ON CONFLICT (name) DO UPDATE
-            SET repository_url = EXCLUDED.repository_url,
-                lock_status = EXCLUDED.lock_status,
-                updated_at = CURRENT_TIMESTAMP
-            """, nativeQuery = true)
-    void upsertRepository(@Param("name") String name, @Param("url") String url, @Param("lockStatus") String lockStatus);
+                INSERT INTO cmp.repository (name, repository_url, lock_status, source, repository_name, created_at, updated_at)
+                VALUES (:name, :url, :lockStatus, 'EAI', :repositoryName, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                ON CONFLICT (name, repository_name) WHERE repository_name IS NOT NULL DO UPDATE
+                SET repository_url = EXCLUDED.repository_url,
+                    lock_status = EXCLUDED.lock_status,
+                    source = 'EAI',
+                    updated_at = CURRENT_TIMESTAMP
+                """, nativeQuery = true)
+    void upsertRepository(@Param("name") String name,
+                          @Param("url") String url,
+                          @Param("lockStatus") String lockStatus,
+                          @Param("repositoryName") String repositoryName);
 
     @Modifying
     @Transactional
     @Query(value = """
-            UPDATE cmp.repository
-            SET lock_status = 'LOCKED',
-                repository_url = NULL,
-                updated_at = CURRENT_TIMESTAMP
-            WHERE name = :name
-            """, nativeQuery = true)
-    void lockRepository(@Param("name") String name);
+                UPDATE cmp.repository
+                SET lock_status = 'LOCKED',
+                    repository_url = NULL,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE id = :id
+                """, nativeQuery = true)
+    void lockRepository(@Param("id") Long id);
 
     @Modifying
     @Transactional
@@ -151,6 +155,53 @@ public interface RepositoryRepository extends JpaRepository<Repository, Long> {
 
     @Query(value = "SELECT EXISTS(SELECT 1 FROM cmp.repository_assignment WHERE repository_id = :repositoryId AND server_id = :serverId)", nativeQuery = true)
     boolean existsAssignment(@Param("repositoryId") Long repositoryId, @Param("serverId") Long serverId);
+
+    /**
+     * Marks a repository as managed by the Foreman import. Repositories of the repository EAI are
+     * never re-classified.
+     */
+    @Modifying
+    @Transactional
+    @Query(value = """
+                UPDATE cmp.repository
+                SET source = 'FOREMAN',
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE id = :id
+                  AND source <> 'EAI'
+                """, nativeQuery = true)
+    void markRepositoryAsForeman(@Param("id") Long id);
+
+    /**
+     * Deletes a repository row. The source guard ensures that only repositories of the expected
+     * origin are removed, so an import can never delete repositories of another import.
+     * <p>
+     * Assignments ({@code repository_assignment}), AppService associations
+     * ({@code repository_has_appservices}) and favorites ({@code user_favorite_repository})
+     * are removed by the {@code ON DELETE CASCADE} foreign keys of those tables.
+     */
+    @Modifying
+    @Transactional
+    @Query(value = """
+                    DELETE FROM cmp.repository
+                    WHERE id = :repositoryId
+                      AND source = :source
+                    """, nativeQuery = true)
+    void deleteRepositoryByIdAndSource(@Param("repositoryId") Long repositoryId, @Param("source") String source);
+
+    /**
+     * Deletes a repository that is owned by a concrete EAI repository source. The repository_name
+     * guard ensures that one EAI source can never delete repositories of another EAI source.
+     */
+    @Modifying
+    @Transactional
+    @Query(value = """
+                    DELETE FROM cmp.repository
+                    WHERE id = :repositoryId
+                      AND source = 'EAI'
+                      AND repository_name = :repositoryName
+                    """, nativeQuery = true)
+    void deleteRepositoryByIdAndSourceAndRepositoryName(@Param("repositoryId") Long repositoryId,
+                                                        @Param("repositoryName") String repositoryName);
 
     @Query(value = """
             SELECT r.name FROM cmp.repository r
@@ -180,32 +231,40 @@ public interface RepositoryRepository extends JpaRepository<Repository, Long> {
     @Modifying
     @Transactional
     @Query(value = """
-                    DELETE FROM cmp.repository_has_appservices ra
-                    WHERE ra.repository_id = :repositoryId
-                      AND ra.created_at < :assignmentProtectionCutoff
-                    """, nativeQuery = true)
+                        DELETE FROM cmp.repository_has_appservices ra
+                        WHERE ra.repository_id = :repositoryId
+                          AND ra.created_at < CURRENT_TIMESTAMP - make_interval(hours => CAST(:protectionHours AS integer))
+                        """, nativeQuery = true)
     void deleteAppServiceAssociationsOlderThan(@Param("repositoryId") Long repositoryId,
-                                               @Param("assignmentProtectionCutoff") OffsetDateTime assignmentProtectionCutoff);
+                                               @Param("protectionHours") int protectionHours);
 
     @Modifying
     @Transactional
     @Query(value = """
-                    DELETE FROM cmp.repository_has_appservices ra
-                    WHERE ra.repository_id = :repositoryId
-                      AND ra.appservice_id NOT IN (SELECT id FROM cmp.appservice WHERE number IN :numbers)
-                      AND ra.created_at < :assignmentProtectionCutoff
-                    """, nativeQuery = true)
+                        DELETE FROM cmp.repository_has_appservices ra
+                        WHERE ra.repository_id = :repositoryId
+                          AND ra.appservice_id NOT IN (SELECT id FROM cmp.appservice WHERE number IN :numbers)
+                          AND ra.created_at < CURRENT_TIMESTAMP - make_interval(hours => CAST(:protectionHours AS integer))
+                        """, nativeQuery = true)
     void deleteObsoleteAppServiceAssociations(@Param("repositoryId") Long repositoryId,
                                               @Param("numbers") List<String> numbers,
-                                              @Param("assignmentProtectionCutoff") OffsetDateTime assignmentProtectionCutoff);
+                                              @Param("protectionHours") int protectionHours);
+
+    @Query(value = """
+                SELECT id FROM cmp.repository
+                WHERE id IN (:repositoryIds)
+                  AND snow_last_discovered > CURRENT_TIMESTAMP - make_interval(hours => CAST(:protectionHours AS integer))
+                """, nativeQuery = true)
+    List<Long> findRecentlyDiscoveredIds(@Param("repositoryIds") List<Long> repositoryIds,
+                                         @Param("protectionHours") int protectionHours);
 
     @Modifying
     @Transactional
     @Query(value = """
-                    INSERT INTO cmp.repository_has_appservices (repository_id, appservice_id)
-                    SELECT :repositoryId, id FROM cmp.appservice WHERE number IN :numbers
-                    ON CONFLICT DO NOTHING
-                    """, nativeQuery = true)
+                        INSERT INTO cmp.repository_has_appservices (repository_id, appservice_id)
+                        SELECT :repositoryId, id FROM cmp.appservice WHERE number IN :numbers
+                        ON CONFLICT DO NOTHING
+                        """, nativeQuery = true)
     void addAppServiceAssociations(@Param("repositoryId") Long repositoryId, @Param("numbers") List<String> numbers);
 
     @Query("SELECT DISTINCT r FROM Repository r LEFT JOIN FETCH r.appservices")

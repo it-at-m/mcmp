@@ -8,7 +8,9 @@ import java.util.List;
 @Builder
 public record RepositoryDTO(
         MetadataDTO metadata,
-        List<RepositoryEntryDTO> repositories
+        List<RepositoryEntryDTO> repositories,
+        @JsonProperty("repositoryName")
+        String repositoryName
 ) {
 
     @Builder

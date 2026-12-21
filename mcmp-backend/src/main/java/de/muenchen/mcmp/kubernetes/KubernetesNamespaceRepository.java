@@ -8,7 +8,6 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
-import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 
@@ -16,6 +15,10 @@ import java.util.Optional;
 public interface KubernetesNamespaceRepository extends JpaRepository<KubernetesNamespace, Long> {
 
     boolean existsByCluster_IdAndNameIgnoreCase(Long clusterId, String name);
+
+    // sys_id is globally unique, so the lookup must not be limited to a single cluster
+    Optional<KubernetesNamespace> findBySysId(String sysId);
+
 
     @Query("SELECT CASE WHEN EXISTS (" +
             "SELECT 1 FROM KubernetesNamespace n WHERE n.id = :id AND SIZE(n.appservices) = 1" +
@@ -193,27 +196,40 @@ public interface KubernetesNamespaceRepository extends JpaRepository<KubernetesN
     void removeNamespaceFromFavorites(@Param("namespaceId") Long namespaceId, @Param("username") String username);
 
     @Modifying
-    @Query(value = "DELETE FROM kubernetes_namespace_has_appservices " +
-            "WHERE kubernetes_namespace_id = :namespaceId " +
-            "AND created_at < :assignmentProtectionCutoff", nativeQuery = true)
+    @Query(value = """
+                DELETE FROM cmp.kubernetes_namespace_has_appservices
+                WHERE kubernetes_namespace_id = :namespaceId
+                  AND created_at < CURRENT_TIMESTAMP - make_interval(hours => CAST(:protectionHours AS integer))
+                """, nativeQuery = true)
     void deleteAppServiceAssociations(@Param("namespaceId") Long namespaceId,
-                                      @Param("assignmentProtectionCutoff") OffsetDateTime assignmentProtectionCutoff);
+                                      @Param("protectionHours") int protectionHours);
 
     @Modifying
-    @Query(value = "INSERT INTO kubernetes_namespace_has_appservices (kubernetes_namespace_id, appservice_id) " +
-            "SELECT :namespaceId, a.id FROM appservice a WHERE a.number IN :appServiceNumbers " +
-            "ON CONFLICT DO NOTHING", nativeQuery = true)
+    @Query(value = """
+                INSERT INTO cmp.kubernetes_namespace_has_appservices (kubernetes_namespace_id, appservice_id)
+                SELECT :namespaceId, a.id FROM cmp.appservice a WHERE a.number IN :appServiceNumbers
+                ON CONFLICT DO NOTHING
+                """, nativeQuery = true)
     void addAppServiceAssociations(@Param("namespaceId") Long namespaceId, @Param("appServiceNumbers") List<String> appServiceNumbers);
 
     @Modifying
-    @Query(value = "DELETE FROM kubernetes_namespace_has_appservices knha " +
-            "WHERE knha.kubernetes_namespace_id = :namespaceId " +
-            "AND knha.created_at < :assignmentProtectionCutoff " +
-            "AND knha.appservice_id NOT IN (" +
-            "    SELECT a.id FROM appservice a " +
-            "    WHERE a.number IN :appServiceNumbers" +
-            ")", nativeQuery = true)
+    @Query(value = """
+                DELETE FROM cmp.kubernetes_namespace_has_appservices knha
+                WHERE knha.kubernetes_namespace_id = :namespaceId
+                  AND knha.created_at < CURRENT_TIMESTAMP - make_interval(hours => CAST(:protectionHours AS integer))
+                  AND knha.appservice_id NOT IN (
+                      SELECT a.id FROM cmp.appservice a WHERE a.number IN :appServiceNumbers
+                  )
+                """, nativeQuery = true)
     void deleteObsoleteAppServiceAssociations(@Param("namespaceId") Long namespaceId,
                                               @Param("appServiceNumbers") List<String> appServiceNumbers,
-                                              @Param("assignmentProtectionCutoff") OffsetDateTime assignmentProtectionCutoff);
+                                              @Param("protectionHours") int protectionHours);
+
+    @Query(value = """
+                SELECT id FROM cmp.kubernetes_namespace
+                WHERE id IN (:namespaceIds)
+                  AND created_at > CURRENT_TIMESTAMP - make_interval(hours => CAST(:protectionHours AS integer))
+                """, nativeQuery = true)
+    List<Long> findRecentlyCreatedIds(@Param("namespaceIds") List<Long> namespaceIds,
+                                      @Param("protectionHours") int protectionHours);
 }

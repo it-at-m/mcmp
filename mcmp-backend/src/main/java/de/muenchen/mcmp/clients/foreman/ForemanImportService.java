@@ -13,6 +13,7 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+import de.muenchen.mcmp.types.RepositorySource;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -77,9 +78,73 @@ public class ForemanImportService {
      * @return a map keyed by {@link ForemanSyncService#hostKey(String, Long)} pointing to the
      *         synchronized {@link ForemanHost}
      */
+    @Transactional
     public Map<String, ForemanHost> syncAllForemanData(final List<HostDTO> hosts) {
-        return foremanSyncService.syncAllForemanData(hosts);
+        final Map<String, ForemanHost> syncedHosts = foremanSyncService.syncAllForemanData(hosts);
+        if (syncedHosts.isEmpty()) {
+            // An import without a single synchronized host must not change or delete repositories.
+            return syncedHosts;
+        }
+        syncRepositorySources(hosts);
+        return syncedHosts;
     }
+
+    /**
+     * Marks every repository delivered by the Foreman import as
+     * {@link RepositorySource#FOREMAN} and deletes Foreman managed repositories that are no
+     * longer part of the import.
+     * <p>
+     * Repositories of the repository EAI ({@link RepositorySource#EAI}) are owned by the
+     * repository import and are neither re-classified nor deleted here. Repositories whose
+     * source is still {@link RepositorySource#UNKNOWN} are only classified, never deleted, so
+     * unclassified legacy data cannot be lost by a single Foreman run.
+     */
+    private void syncRepositorySources(final List<HostDTO> hosts) {
+        final Set<String> importedRepositoryNames = hosts.stream()
+                .filter(Objects::nonNull)
+                .filter(host -> host.repositories() != null)
+                .flatMap(host -> host.repositories().stream())
+                .filter(name -> name != null && !name.isBlank())
+                .map(String::trim)
+                .collect(Collectors.toSet());
+
+        int updatedCount = 0;
+        int deletedCount = 0;
+
+        for (final Repository repository : repositoryRepository.findAll()) {
+            // Repositories of the repository EAI are owned by the repository import.
+            if (repository.getSource() == RepositorySource.EAI) {
+                continue;
+            }
+
+            final String repositoryName = repository.getName() != null ? repository.getName().trim() : "";
+
+            if (importedRepositoryNames.contains(repositoryName)) {
+                if (repository.getSource() != RepositorySource.FOREMAN) {
+                    repositoryRepository.markRepositoryAsForeman(repository.getId());
+                    updatedCount++;
+                }
+            } else if (repository.getSource() == RepositorySource.FOREMAN) {
+                deleteRepository(repository);
+                deletedCount++;
+                log.info("Deleted repository {} that is no longer part of the Foreman import",
+                        repository.getName());
+            }
+        }
+
+        log.info("Synchronized repository sources: {} marked as FOREMAN, {} deleted", updatedCount, deletedCount);
+    }
+
+    /**
+     * Deletes a repository of the Foreman import. Assignments, AppService associations and
+     * favorites are removed by the {@code ON DELETE CASCADE} foreign keys of the referencing
+     * tables. The source guard of the delete query additionally ensures that only repositories
+     * of the Foreman import are removed.
+     */
+    private void deleteRepository(final Repository repository) {
+        repositoryRepository.deleteRepositoryByIdAndSource(repository.getId(), RepositorySource.FOREMAN.name());
+    }
+
 
     /**
      * Processes a single host in its own transaction.

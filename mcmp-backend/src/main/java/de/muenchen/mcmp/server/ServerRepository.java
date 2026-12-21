@@ -652,10 +652,18 @@ ORDER BY s.name ASC
 
     List<Server> findByPatchnightExitcodeNot(Short i);
 
-    @Query(value = "SELECT server_id, created_at FROM cmp.server_assignment " +
-                   "WHERE appservice_id = :appserviceId",
-            nativeQuery = true)
-    List<Object[]> findAllAssignmentCreatedAtByAppserviceId(@Param("appserviceId") Long appserviceId);
+    /**
+     * Returns the server IDs whose assignment to the given AppService was created within the last
+     * {@code hours} hours.
+     */
+    @Query(value = """
+            SELECT server_id
+            FROM cmp.server_assignment
+            WHERE appservice_id = :appserviceId
+              AND created_at > CURRENT_TIMESTAMP - make_interval(hours => CAST(:hours AS integer))
+            """, nativeQuery = true)
+    List<Long> findRecentlyAssignedServerIds(@Param("appserviceId") Long appserviceId,
+                                             @Param("hours") int hours);
 
     List<Server> findByForemanSourceAndForemanId(String foremanSource, Long foremanId);
 

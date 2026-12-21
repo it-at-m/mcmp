@@ -3,6 +3,7 @@ package de.muenchen.mcmp.clients.repo;
 import de.muenchen.mcmp.repository.Repository;
 import de.muenchen.mcmp.repository.RepositoryLockStatus;
 import de.muenchen.mcmp.repository.RepositoryRepository;
+import de.muenchen.mcmp.types.RepositorySource;
 import de.muenchen.mcmp.utils.LogUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -30,11 +31,18 @@ public class RepositoryImportService {
             return;
         }
 
-        final long startTime = System.currentTimeMillis();
-        log.info("Starting native repository synchronization for {} entries.", dto.repositories().size());
+        final String repositoryName = dto.repositoryName() != null ? dto.repositoryName().trim() : null;
+        if (repositoryName == null || repositoryName.isBlank()) {
+            log.warn("Repository source name (repositoryName) is missing; cannot safely process the import. Skipping.");
+            return;
+        }
 
-        final Map<String, Repository> existingReposByName = repositoryRepository.findAll().stream()
-                .collect(Collectors.toMap(Repository::getName, Function.identity()));
+        final long startTime = System.currentTimeMillis();
+        log.info("Starting native repository synchronization for source '{}' with {} entries.",
+                LogUtils.sanitize(repositoryName), dto.repositories().size());
+
+        final Map<String, Repository> reposByKey = repositoryRepository.findAll().stream()
+                .collect(Collectors.toMap(RepositoryImportService::keyFor, Function.identity()));
 
         final Set<String> importedNames = dto.repositories().stream()
                 .map(RepositoryDTO.RepositoryEntryDTO::name)
@@ -51,28 +59,78 @@ public class RepositoryImportService {
             final String name = entry.name() != null ? entry.name().trim() : null;
             if (name == null || name.isBlank()) continue;
 
-            final Repository existing = existingReposByName.get(name);
+            // Only the row owned by this import source may be reused; a same-named repository
+            // of another source is a separate row and must never be touched.
+            final Repository existing = reposByKey.get(keyFor(name, repositoryName));
             final RepositoryLockStatus lockStatus = toLockStatus(name, entry.status(), existing);
 
-            if (existing == null || existing.getLockStatus() != lockStatus || !Objects.equals(existing.getRepositoryUrl(), entry.url())) {
-                repositoryRepository.upsertRepository(name, entry.url(), lockStatus.name());
+            if (existing == null
+                    || existing.getLockStatus() != lockStatus
+                    || !Objects.equals(existing.getRepositoryUrl(), entry.url())) {
+                repositoryRepository.upsertRepository(name, entry.url(), lockStatus.name(), repositoryName);
                 if (existing == null) createdCount++; else updatedCount++;
             }
         }
 
         int lockedCount = 0;
-        for (Repository repo : existingReposByName.values()) {
+        int deletedCount = 0;
+        for (Repository repo : reposByKey.values()) {
             String repoName = repo.getName() != null ? repo.getName().trim() : "";
-            if (!importedNames.contains(repoName)) {
-                if (!repo.isLocked() || repo.getRepositoryUrl() != null) {
-                    repositoryRepository.lockRepository(repo.getName());
-                    lockedCount++;
-                }
+            if (importedNames.contains(repoName)) {
+                continue;
+            }
+
+            final boolean ownedByThisImport = repo.getSource() == RepositorySource.EAI
+                    && Objects.equals(repo.getRepositoryName(), repositoryName);
+
+            // Repositories of this import that are no longer delivered are removed completely.
+            if (ownedByThisImport) {
+                deleteRepository(repo, repositoryName);
+                deletedCount++;
+                continue;
+            }
+
+            // Repositories delivered by another EAI source must not be modified by this import.
+            if (repo.getSource() == RepositorySource.EAI) {
+                continue;
+            }
+
+            // Repositories of other origins (e.g. FOREMAN) are managed by their own import and are only locked.
+            if (!repo.isLocked() || repo.getRepositoryUrl() != null) {
+                repositoryRepository.lockRepository(repo.getId());
+                lockedCount++;
             }
         }
 
-        log.info("Native import finished in {}ms. Created: {}, Updated: {}, Locked: {}",
-                System.currentTimeMillis() - startTime, createdCount, updatedCount, lockedCount);
+        log.info("Native import finished in {}ms. Created: {}, Updated: {}, Locked: {}, Deleted: {}",
+                System.currentTimeMillis() - startTime, createdCount, updatedCount, lockedCount, deletedCount);
+    }
+
+    /**
+     * Builds a unique key that scopes a repository to its concrete source. EAI repositories
+     * are keyed by (name, repositoryName), repositories without a source (FOREMAN, UNKNOWN)
+     * by (name, null). This keeps same-named repositories of different sources apart.
+     */
+    private static String keyFor(final Repository repository) {
+        return keyFor(repository.getName(), repository.getRepositoryName());
+    }
+
+    private static String keyFor(final String name, final String repositoryName) {
+        final String normalizedName = name == null ? "" : name.trim();
+        final String normalizedSource = repositoryName == null ? "" : repositoryName;
+        return normalizedName + '\u0000' + normalizedSource;
+    }
+
+    /**
+     * Deletes a repository that is owned by a concrete EAI repository source. The delete query
+     * additionally guards on {@code source = 'EAI'} and {@code repository_name}, so one EAI
+     * source can never delete repositories of another source. Assignments, AppService
+     * associations and favorites are removed by the {@code ON DELETE CASCADE} foreign keys.
+     */
+    private void deleteRepository(final Repository repository, final String repositoryName) {
+        repositoryRepository.deleteRepositoryByIdAndSourceAndRepositoryName(repository.getId(), repositoryName);
+        log.debug("Deleted repository {} (source={}, repositoryName={}) that is no longer part of the import",
+                LogUtils.sanitize(repository.getName()), repository.getSource(), LogUtils.sanitize(repositoryName));
     }
 
     /**

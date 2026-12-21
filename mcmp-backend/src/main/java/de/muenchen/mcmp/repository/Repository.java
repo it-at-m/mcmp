@@ -66,4 +66,7 @@ public class Repository extends AbstractEntity {
     @Enumerated(EnumType.STRING)
     @Column(name = "source", nullable = false, length = 32)
     private RepositorySource source = RepositorySource.UNKNOWN;
+
+    @Column(name = "repository_name")
+    private String repositoryName;
 }

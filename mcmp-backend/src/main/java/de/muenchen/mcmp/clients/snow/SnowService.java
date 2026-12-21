@@ -12,10 +12,7 @@ import de.muenchen.mcmp.kubernetes.KubernetesCluster;
 import de.muenchen.mcmp.kubernetes.KubernetesClusterRepository;
 import de.muenchen.mcmp.kubernetes.KubernetesNamespace;
 import de.muenchen.mcmp.kubernetes.KubernetesNamespaceRepository;
-import de.muenchen.mcmp.loadbalancer.LbVirtualServer;
-import de.muenchen.mcmp.loadbalancer.LbVirtualServerCi;
-import de.muenchen.mcmp.loadbalancer.LbVirtualServerCiRepository;
-import de.muenchen.mcmp.loadbalancer.LbVirtualServerRepository;
+import de.muenchen.mcmp.loadbalancer.*;
 import de.muenchen.mcmp.ontap.*;
 import de.muenchen.mcmp.repository.Repository;
 import de.muenchen.mcmp.repository.RepositoryRepository;
@@ -76,6 +73,10 @@ public class SnowService {
             .optionalEnd()
             .toFormatter();
     private static final DateTimeFormatter SNOW_DATE_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    // ServiceNow timestamps carry no offset. The API user is configured with the
+    // Europe/Berlin time zone, so naive ServiceNow date/time values have to be
+    // interpreted in that zone and then converted to an absolute point in time.
+    private static final ZoneId ZONE_BERLIN = ZoneId.of("Europe/Berlin");
     private static final String CMDB_CI_WIN_SERVER = "cmdb_ci_win_server";
     private static final String CMDB_CI_LINUX_SERVER = "cmdb_ci_linux_server";
     private static final String CMDB_CI_VMWARE_INSTANCE = "cmdb_ci_vmware_instance";
@@ -104,6 +105,24 @@ public class SnowService {
     @Autowired
     @Lazy
     private SnowService self;
+
+    /**
+     * Strips everything after the last "_vs" in a LoadBalancer name.
+     * Example: "/test/test.example.org_https_vs-Redirect-" -> "/test/test.example.org_https_vs"
+     *
+     * @param name The LoadBalancer name to process
+     * @return The stripped name, or the original name if "_vs" is not found
+     */
+    public static String stripVsSuffix(final String name) {
+        if (name == null) {
+            return null;
+        }
+        int lastVsIndex = name.toLowerCase().lastIndexOf("_vs");
+        if (lastVsIndex != -1) {
+            return name.substring(0, lastVsIndex + 3);
+        }
+        return name;
+    }
 
     @Async
     public void importAsync(final SnowDataRequestDTO data) {
@@ -355,7 +374,7 @@ public class SnowService {
             if (server.getInstanceUuid() != null) {
                 vmwareCI = uuidSnowInstanceMap.get(server.getId());
                 if (serverCI == null && vmwareCI != null && vmwareCI.serverSysId() != null && !vmwareCI.serverSysId().isBlank()) {
-                    serverCI =  serverSysIdSnowServerMap.get(vmwareCI.serverSysId());
+                    serverCI = serverSysIdSnowServerMap.get(vmwareCI.serverSysId());
                 }
             }
 
@@ -492,20 +511,19 @@ public class SnowService {
                 !Objects.equals(server.getSnowServerSysId(), extractOrNull(serverCI, SnowDataRequestDTO.CIDTO::sysId)) ||
                 !Objects.equals(server.getSnowServerSysClass(), extractOrNull(serverCI, SnowDataRequestDTO.CIDTO::sysClassName)) ||
                 !Objects.equals(server.getSnowServerHardwareStatus(), extractOrNull(serverCI, SnowDataRequestDTO.CIDTO::hardwareStatus)) ||
-                !Objects.equals(server.getSnowServerLastDiscovered(), parseSnowDateTime(extractOrNull(serverCI, SnowDataRequestDTO.CIDTO::lastDiscovered)));
+                isTimeChanged(server.getSnowServerLastDiscovered(), parseSnowDateTime(extractOrNull(serverCI, SnowDataRequestDTO.CIDTO::lastDiscovered)));
     }
 
     private boolean hasServerSnowInstanceFieldsChanges(final Server server, final SnowDataRequestDTO.CIDTO vmwareCI) {
         return !Objects.equals(server.getSnowInstanceName(), extractOrNull(vmwareCI, SnowDataRequestDTO.CIDTO::name)) ||
                 !Objects.equals(server.getSnowInstanceSysId(), extractOrNull(vmwareCI, SnowDataRequestDTO.CIDTO::sysId)) ||
                 !Objects.equals(server.getSnowInstanceSysClass(), extractOrNull(vmwareCI, SnowDataRequestDTO.CIDTO::sysClassName)) ||
-                !Objects.equals(server.getSnowInstanceLastDiscovered(), parseSnowDateTime(extractOrNull(vmwareCI, SnowDataRequestDTO.CIDTO::lastDiscovered))) ||
-                !Objects.equals(server.getGreenItShutdownChangeRejectedDate(), parseSnowDateTimeClosedAt(extractOrNull(vmwareCI, SnowDataRequestDTO.CIDTO::shutdownTaskClosedAt))) ||
-                !Objects.equals(server.getGreenItRightsizingChangeRejectedDate(), parseSnowDateTimeClosedAt(extractOrNull(vmwareCI, SnowDataRequestDTO.CIDTO::rightsizeTaskClosedAt))) ||
+                isTimeChanged(server.getSnowInstanceLastDiscovered(), parseSnowDateTime(extractOrNull(vmwareCI, SnowDataRequestDTO.CIDTO::lastDiscovered))) ||
+                isTimeChanged(server.getGreenItShutdownChangeRejectedDate(), parseSnowDateTimeClosedAt(extractOrNull(vmwareCI, SnowDataRequestDTO.CIDTO::shutdownTaskClosedAt))) ||
+                isTimeChanged(server.getGreenItRightsizingChangeRejectedDate(), parseSnowDateTimeClosedAt(extractOrNull(vmwareCI, SnowDataRequestDTO.CIDTO::rightsizeTaskClosedAt))) ||
                 !Objects.equals(server.getGreenItShutdownChangePending(), Objects.requireNonNullElse(extractOrNull(vmwareCI, SnowDataRequestDTO.CIDTO::lockedShutdown), false)) ||
                 !Objects.equals(server.getGreenItRightsizingChangePending(), Objects.requireNonNullElse(extractOrNull(vmwareCI, SnowDataRequestDTO.CIDTO::lockedRightsize), false));
     }
-
 
     private void updateServerSnowFields(final Server server, final SnowDataRequestDTO.CIDTO serverCI, final SnowDataRequestDTO.CIDTO vmwareCI) {
         updateServerSnowServerFields(server, serverCI);
@@ -530,7 +548,6 @@ public class SnowService {
         server.setGreenItShutdownChangePending(Objects.requireNonNullElse(extractOrNull(vmwareCI, SnowDataRequestDTO.CIDTO::lockedShutdown), false));
         server.setGreenItRightsizingChangePending(Objects.requireNonNullElse(extractOrNull(vmwareCI, SnowDataRequestDTO.CIDTO::lockedRightsize), false));
     }
-
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     protected void processAppServices(final List<SnowDataRequestDTO.AppServiceDTO> appServices) {
@@ -715,10 +732,14 @@ public class SnowService {
                             if (log.isDebugEnabled()) {
                                 log.debug("Update trigger for OntapVolume {}: nameChanged={}, sysIdChanged={}, sysClassChanged={}, timeChanged={}",
                                         volumeUuid, nameChanged, sysIdChanged, sysClassChanged, timeChanged);
-                                if (nameChanged) log.debug("  Name: DB='{}' vs DTO='{}'", volume.getSnowName(), dto.name());
-                                if (sysIdChanged) log.debug("  SysId: DB='{}' vs DTO='{}'", volume.getSnowSysId(), dto.sysId());
-                                if (sysClassChanged) log.debug("  SysClass: DB='{}' vs DTO='{}'", volume.getSnowSysClass(), dto.sysClass());
-                                if (timeChanged) log.debug("  Time: DB='{}' vs DTO='{}'", volume.getSnowLastDiscovered(), lastDiscovered);
+                                if (nameChanged)
+                                    log.debug("  Name: DB='{}' vs DTO='{}'", volume.getSnowName(), dto.name());
+                                if (sysIdChanged)
+                                    log.debug("  SysId: DB='{}' vs DTO='{}'", volume.getSnowSysId(), dto.sysId());
+                                if (sysClassChanged)
+                                    log.debug("  SysClass: DB='{}' vs DTO='{}'", volume.getSnowSysClass(), dto.sysClass());
+                                if (timeChanged)
+                                    log.debug("  Time: DB='{}' vs DTO='{}'", volume.getSnowLastDiscovered(), lastDiscovered);
                             }
 
                             ontapVolumeRepository.updateSnowFields(volume.getId(), dto.name(), dto.sysId(), dto.sysClass(), lastDiscovered);
@@ -846,7 +867,6 @@ public class SnowService {
             log.debug("Synchronized AppService associations for qtree ID {}: {} incoming numbers", qtreeId, cleanIncoming.size());
         }
     }
-
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     protected void processSnowStorageGridAccounts(List<SnowDataRequestDTO.StorageAccountDTO> storageAccounts) {
@@ -1026,8 +1046,24 @@ public class SnowService {
                 ));
 
         final List<LbVirtualServer> allVs = lbVirtualServerRepository.findAll();
+        // One query for all VS-AppService mappings instead of one query per VS (N+1).
+        final Map<Long, Set<String>> existingVsAssociations = new HashMap<>();
+        for (final LbVirtualServerAppserviceNumberProjection projection
+                : lbVirtualServerRepository.findAllAppserviceNumbersByVirtualServer()) {
+            if (projection.getVirtualServerId() == null || projection.getAppserviceNumber() == null) {
+                continue;
+            }
+            existingVsAssociations
+                    .computeIfAbsent(projection.getVirtualServerId(), k -> new HashSet<>())
+                    .add(projection.getAppserviceNumber());
+        }
+
         final Set<String> importedSysIds = new HashSet<>();
         final Map<Long, Set<String>> vsToAppServices = new HashMap<>();
+        // Collects the CIs without a matching LbVirtualServer, grouped by the prefix that was
+        // searched. TreeMap/TreeSet keep the output sorted and collapse identical entries
+        // (same CI name and sys_id delivered more than once) into a single warning line.
+        final Map<String, Set<String>> unmatchedByPrefix = new TreeMap<>();
 
         for (final SnowDataRequestDTO.LbServiceDTO dto : lbServices) {
             if (dto.sysId() == null || dto.name() == null) {
@@ -1070,19 +1106,39 @@ public class SnowService {
                     vsToAppServices.computeIfAbsent(vs.get().getId(), k -> new HashSet<>()).addAll(dto.appServiceNumber());
                 }
             } else {
-                log.warn("No LbVirtualServer found for CI: {} (prefix search: {})", dto.name(), prefixSearch);
+                unmatchedByPrefix
+                        .computeIfAbsent(prefixSearch, k -> new TreeSet<>())
+                        .add(dto.name() + " (sys_id=" + dto.sysId() + ")");
+            }
+        }
+
+// Emit one sorted summary instead of one warning line per CI.
+        if (!unmatchedByPrefix.isEmpty()) {
+            final int unmatchedCount = unmatchedByPrefix.values().stream().mapToInt(Set::size).sum();
+            log.warn("No LbVirtualServer found for {} ServiceNow LB CI(s) in {} prefix group(s); "
+                            + "prefix search did not match any LbVirtualServer.name:",
+                    unmatchedCount, unmatchedByPrefix.size());
+            for (final Map.Entry<String, Set<String>> entry : unmatchedByPrefix.entrySet()) {
+                log.warn("  prefix '{}' -> {} CI(s): {}",
+                        entry.getKey(), entry.getValue().size(), String.join(", ", entry.getValue()));
             }
         }
 
         // Cleanup CIs
+        final Set<Long> protectedCiIds = allCis.isEmpty()
+                ? Collections.emptySet()
+                : new HashSet<>(lbVirtualServerCiRepository.findRecentlyCreatedIds(
+                allCis.stream().map(LbVirtualServerCi::getId).toList(),
+                assignmentProtectionHours()));
         for (final LbVirtualServerCi ci : allCis) {
             if (!importedSysIds.contains(ci.getSnowSysId())) {
                 // A CI created by the scheduler while this import was running is missing
                 // from the payload. repository.delete() would cascade to the rows in
                 // lb_virtual_server_ci_has_appservices without applying the protection
-                // window. Check the CI's own created_at to keep both the CI and its
-                // associations when they are still inside the 2h protection window.
-                if (isWithinAssignmentProtection(ci.getCreatedAt())) {
+                // window. The database checks created_at against CURRENT_TIMESTAMP and the
+                // protection window, so both the CI and its associations are kept while
+                // they are still inside the protection window.
+                if (protectedCiIds.contains(ci.getId())) {
                     log.info("Keeping recently created LbVirtualServerCi {} (created_at={})",
                             ci.getSnowName(), ci.getCreatedAt());
                     continue;
@@ -1095,7 +1151,7 @@ public class SnowService {
         // Update AppServices on LbVirtualServer level
         for (Map.Entry<Long, Set<String>> entry : vsToAppServices.entrySet()) {
             Long vsId = entry.getKey();
-            updateVsAppServiceAssociations(vsId, new ArrayList<>(entry.getValue()));
+            updateVsAppServiceAssociations(vsId, new ArrayList<>(entry.getValue()), existingVsAssociations.get(vsId));
         }
     }
 
@@ -1163,6 +1219,11 @@ public class SnowService {
             }
         }
 
+        final Set<Long> protectedRepoIds = allRepos.isEmpty()
+                ? Collections.emptySet()
+                : new HashSet<>(repositoryRepository.findRecentlyDiscoveredIds(
+                allRepos.stream().map(Repository::getId).toList(),
+                assignmentProtectionHours()));
         for (final Repository repo : allRepos) {
             if (importedRepoIds.contains(repo.getId())) {
                 continue;
@@ -1174,15 +1235,16 @@ public class SnowService {
             // A repository which was discovered or tagged by the scheduler while this
             // import was running is missing from the payload. Keeping its Snow identity
             // prevents the tagging result from being reverted; a real deletion is
-            // applied on a later run once the protection window has elapsed.
-            if (isWithinAssignmentProtection(repo.getSnowLastDiscovered())) {
+            // applied on a later run once the protection window has elapsed. The
+            // database evaluates snow_last_discovered against CURRENT_TIMESTAMP.
+            if (protectedRepoIds.contains(repo.getId())) {
                 log.info("Keeping recently discovered Snow identity of repository {} (snow_last_discovered={})",
                         repo.getName(), repo.getSnowLastDiscovered());
                 continue;
             }
 
             try {
-                repositoryRepository.deleteAppServiceAssociationsOlderThan(repo.getId(), assignmentProtectionCutoff());
+                repositoryRepository.deleteAppServiceAssociationsOlderThan(repo.getId(), assignmentProtectionHours());
                 repositoryRepository.updateSnowFields(repo.getId(), null, null, null, null);
                 log.debug("Cleared Snow fields and associations for Repository: {}", repo.getName());
             } catch (Exception e) {
@@ -1199,11 +1261,12 @@ public class SnowService {
         if (!currentSet.equals(incomingSet)) {
             // Only associations older than the protection window are removed, so a
             // tagging performed by the scheduler during this import is not reverted.
-            final OffsetDateTime cutoff = assignmentProtectionCutoff();
+            // The cutoff is evaluated in the database against CURRENT_TIMESTAMP.
+            final int protectionHours = assignmentProtectionHours();
             if (cleanIncoming.isEmpty()) {
-                repositoryRepository.deleteAppServiceAssociationsOlderThan(repoId, cutoff);
+                repositoryRepository.deleteAppServiceAssociationsOlderThan(repoId, protectionHours);
             } else {
-                repositoryRepository.deleteObsoleteAppServiceAssociations(repoId, cleanIncoming, cutoff);
+                repositoryRepository.deleteObsoleteAppServiceAssociations(repoId, cleanIncoming, protectionHours);
             }
 
             // Adding is always safe: ON CONFLICT DO NOTHING keeps existing rows intact.
@@ -1214,19 +1277,13 @@ public class SnowService {
         }
     }
 
-    /** Cutoff used for the association protection window. */
-    private OffsetDateTime assignmentProtectionCutoff() {
-        return OffsetDateTime.now().minus(ASSIGNMENT_PROTECTION);
-    }
-
-    /** Reports whether the given ServiceNow identity timestamp is still inside the protection window. */
-    private boolean isWithinAssignmentProtection(final OffsetDateTime timestamp) {
-        return timestamp != null && timestamp.isAfter(assignmentProtectionCutoff());
-    }
-
-    /** Reports whether the given creation timestamp is still inside the protection window. */
-    private boolean isWithinAssignmentProtection(final Instant timestamp) {
-        return timestamp != null && timestamp.isAfter(assignmentProtectionCutoff().toInstant());
+    /**
+     * Protection window in whole hours. The comparison against the row timestamps runs in
+     * the database via {@code CURRENT_TIMESTAMP - make_interval(...)}, so the scheduler
+     * insert and the ServiceNow cleanup use the same clock and timezone semantics.
+     */
+    private int assignmentProtectionHours() {
+        return (int) ASSIGNMENT_PROTECTION.toHours();
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -1241,7 +1298,7 @@ public class SnowService {
                 .filter(databaseInstance -> databaseInstance.getSnowSysId() != null)
                 .collect(Collectors.toMap(DatabaseInstance::getSnowSysId, Function.identity(), (existing, replacement) -> existing));
 
-       final Set<Long> importedDatabaseInstanceIds = new HashSet<>();
+        final Set<Long> importedDatabaseInstanceIds = new HashSet<>();
 
         for (final SnowDataRequestDTO.DatabaseInstanceDTO dto : databaseInstances) {
             if (dto == null || dto.sysId() == null || dto.sysId().isBlank()) {
@@ -1279,7 +1336,7 @@ public class SnowService {
 
                 if (!Objects.equals(databaseInstance.getSnowName(), dto.name()) ||
                         !Objects.equals(databaseInstance.getSnowSysClass(), dto.sysClass()) ||
-                        !Objects.equals(databaseInstance.getSnowLastDiscovered(), lastDiscovered) ||
+                        isTimeChanged(databaseInstance.getSnowLastDiscovered(), lastDiscovered) ||
                         !Objects.equals(databaseInstance.getSnowVersion(), dto.version())) {
 
                     databaseInstanceRepository.updateSnowFields(
@@ -1408,7 +1465,7 @@ public class SnowService {
 
                 if (!Objects.equals(databasePdbInstance.getSnowName(), dto.name()) ||
                         !Objects.equals(databasePdbInstance.getSnowSysClass(), dto.sysClass()) ||
-                        !Objects.equals(databasePdbInstance.getSnowLastDiscovered(), lastDiscovered) ||
+                        isTimeChanged(databasePdbInstance.getSnowLastDiscovered(), lastDiscovered) ||
                         !Objects.equals(databasePdbInstance.getSnowPdb(), dto.sid())) {
 
                     databasePdbInstanceRepository.updateSnowFields(
@@ -1485,38 +1542,20 @@ public class SnowService {
         }
     }
 
-    /**
-     * Strips everything after the last "_vs" in a LoadBalancer name.
-     * Example: "/test/test.example.org_https_vs-Redirect-" -> "/test/test.example.org_https_vs"
-     *
-     * @param name The LoadBalancer name to process
-     * @return The stripped name, or the original name if "_vs" is not found
-     */
-    public static String stripVsSuffix(final String name) {
-        if (name == null) {
-            return null;
-        }
-        int lastVsIndex = name.toLowerCase().lastIndexOf("_vs");
-        if (lastVsIndex != -1) {
-            return name.substring(0, lastVsIndex + 3);
-        }
-        return name;
-    }
-
-    private void updateVsAppServiceAssociations(Long vsId, List<String> incomingNumbers) {
+    private void updateVsAppServiceAssociations(Long vsId, List<String> incomingNumbers, Set<String> currentNumbers) {
         final List<String> cleanIncoming = incomingNumbers != null ? incomingNumbers : Collections.emptyList();
         final Set<String> incomingSet = new HashSet<>(cleanIncoming);
-        final Set<String> currentNumbers = lbVirtualServerRepository.findAppserviceNumbersByVsId(vsId);
+        final Set<String> currentSet = currentNumbers != null ? currentNumbers : Collections.emptySet();
 
-        if (!currentNumbers.equals(incomingSet)) {
+        if (!currentSet.equals(incomingSet)) {
             // Only associations older than the protection window are removed. A tagging
             // performed while this import was running is not part of the payload and
-            // must not be reverted by the cleanup.
-            final OffsetDateTime cutoff = assignmentProtectionCutoff();
+            // must not be reverted by the cleanup. The cutoff is evaluated in the database.
+            final int protectionHours = assignmentProtectionHours();
             if (cleanIncoming.isEmpty()) {
-                lbVirtualServerCiRepository.deleteVsAppServiceAssociations(vsId, cutoff);
+                lbVirtualServerCiRepository.deleteVsAppServiceAssociations(vsId, protectionHours);
             } else {
-                lbVirtualServerCiRepository.deleteObsoleteVsAppServiceAssociations(vsId, cleanIncoming, cutoff);
+                lbVirtualServerCiRepository.deleteObsoleteVsAppServiceAssociations(vsId, cleanIncoming, protectionHours);
                 lbVirtualServerCiRepository.addVsAppServiceAssociations(vsId, cleanIncoming);
             }
             log.debug("Synchronized AppService associations for VirtualServer ID {}: {} incoming numbers", vsId, cleanIncoming.size());
@@ -1530,11 +1569,11 @@ public class SnowService {
 
         if (!currentSet.equals(incomingSet)) {
             // Only associations older than the protection window are removed (see updateVsAppServiceAssociations)
-            final OffsetDateTime cutoff = assignmentProtectionCutoff();
+            final int protectionHours = assignmentProtectionHours();
             if (cleanIncoming.isEmpty()) {
-                lbVirtualServerCiRepository.deleteAppServiceAssociations(ciId, cutoff);
+                lbVirtualServerCiRepository.deleteAppServiceAssociations(ciId, protectionHours);
             } else {
-                lbVirtualServerCiRepository.deleteObsoleteAppServiceAssociations(ciId, cleanIncoming, cutoff);
+                lbVirtualServerCiRepository.deleteObsoleteAppServiceAssociations(ciId, cleanIncoming, protectionHours);
                 lbVirtualServerCiRepository.addAppServiceAssociations(ciId, cleanIncoming);
             }
             log.debug("Synchronized AppService associations for CI ID {}: {} incoming numbers", ciId, cleanIncoming.size());
@@ -1574,6 +1613,10 @@ public class SnowService {
                 .collect(Collectors.toMap(KubernetesCluster::getSysId, Function.identity()));
 
         final Set<String> importedClusterSysIds = new HashSet<>();
+        // All namespace upserts must run before any cleanup: a namespace may be moved to
+        // another cluster via the global sys_id lookup, and the old cluster's cleanup
+        // would otherwise delete the moved row.
+        final Map<Long, Set<String>> importedNamespaceSysIdsByCluster = new LinkedHashMap<>();
 
         for (final SnowDataRequestDTO.KubernetesClusterDTO dto : clusterDTOs) {
             if (dto.sysId() == null) continue;
@@ -1588,8 +1631,11 @@ public class SnowService {
             updateKubernetesClusterFields(cluster, dto);
             cluster = kubernetesClusterRepository.save(cluster);
 
-            processSnowKubernetesNamespaces(cluster, dto.kubernetesNamespaces());
+            importedNamespaceSysIdsByCluster.put(cluster.getId(),
+                    processSnowKubernetesNamespaces(cluster, dto.kubernetesNamespaces()));
         }
+
+        importedNamespaceSysIdsByCluster.forEach(this::cleanupKubernetesNamespaces);
 
         // Cleanup Clusters
         for (final KubernetesCluster cluster : allClusters) {
@@ -1603,38 +1649,75 @@ public class SnowService {
     private void updateKubernetesClusterFields(KubernetesCluster cluster, SnowDataRequestDTO.KubernetesClusterDTO dto) {
         cluster.setName(dto.name());
         cluster.setSysClass(dto.sysClass());
-        cluster.setLastDiscovered(dto.lastDiscovered() != null ? parseSnowDateTime(dto.lastDiscovered()).toInstant() : null);
-        cluster.setK8sUid(dto.k8sUid());
+        cluster.setLastDiscovered(parseSnowInstant(dto.lastDiscovered()));
+        cluster.setK8sUid(normalizeK8sUid(dto.k8sUid()));
         cluster.setEnvironment(parseEnvironmentType(dto.environment()));
     }
 
-    private void processSnowKubernetesNamespaces(KubernetesCluster cluster, List<SnowDataRequestDTO.KubernetesNamespaceDTO> namespaceDTOs) {
+    private Set<String> processSnowKubernetesNamespaces(KubernetesCluster cluster, List<SnowDataRequestDTO.KubernetesNamespaceDTO> namespaceDTOs) {
         final List<KubernetesNamespace> existingNamespaces = kubernetesNamespaceRepository.findAllByClusterIdWithAppservices(cluster.getId());
         final Map<String, KubernetesNamespace> namespaceBySysId = existingNamespaces.stream()
                 .collect(Collectors.toMap(KubernetesNamespace::getSysId, Function.identity(), (existing, replacement) -> existing));
-        // k8s_uid is a stable, globally unique identifier. The scheduler may create a
-        // namespace without the ServiceNow sys_id, so use it as a fallback key to avoid
-        // inserting a duplicate row (unique constraint kubernetes_namespace_k8s_uid_key).
+        // k8s_uid is unique per cluster only (constraint kubernetes_namespace_cluster_k8s_uid_key).
+        // The scheduler may create a namespace without the ServiceNow sys_id, so use it as a
+        // fallback key to avoid inserting a duplicate row within this cluster. The key is the
+        // normalized k8s_uid so that leading/trailing whitespace never splits equal uids.
         final Map<String, KubernetesNamespace> namespaceByK8sUid = existingNamespaces.stream()
-                .filter(ns -> ns.getK8sUid() != null)
-                .collect(Collectors.toMap(KubernetesNamespace::getK8sUid, Function.identity(), (existing, replacement) -> existing));
+                .filter(ns -> normalizeK8sUid(ns.getK8sUid()) != null)
+                .collect(Collectors.toMap(
+                        ns -> normalizeK8sUid(ns.getK8sUid()),
+                        Function.identity(),
+                        (existing, replacement) -> existing));
 
         final Set<String> importedNamespaceSysIds = new HashSet<>();
 
         if (namespaceDTOs != null) {
+            // ServiceNow may report several CIs for the same physical namespace, e.g. when a CI
+            // was re-created and received a new sys_id while keeping its k8s_uid. Since
+            // (cluster_id, k8s_uid) is unique, only one row can be stored: reduce the payload to
+            // the most recently discovered CI per k8s_uid before writing anything.
+            final Map<String, SnowDataRequestDTO.KubernetesNamespaceDTO> uniqueNamespacesByK8sUid =
+                    selectMostRecentNamespacePerK8sUid(namespaceDTOs);
+            final Set<String> processedSysIds = new HashSet<>();
+
             for (final SnowDataRequestDTO.KubernetesNamespaceDTO dto : namespaceDTOs) {
                 if (dto.sysId() == null) continue;
+                // Every sys_id of the payload counts as imported, so the cleanup below never
+                // deletes a namespace that ServiceNow still reports (including the losing duplicate).
                 importedNamespaceSysIds.add(dto.sysId());
+
+                final String k8sUid = normalizeK8sUid(dto.k8sUid());
+                final SnowDataRequestDTO.KubernetesNamespaceDTO winningDto =
+                        k8sUid != null ? uniqueNamespacesByK8sUid.get(k8sUid) : null;
+                if (winningDto != null && !winningDto.sysId().equals(dto.sysId())) {
+                    log.debug("Skipping KubernetesNamespace sys_id={} (k8s_uid {} is imported with sys_id {})",
+                            dto.sysId(), k8sUid, winningDto.sysId());
+                    continue;
+                }
+                if (!processedSysIds.add(dto.sysId())) {
+                    log.debug("Skipping duplicate KubernetesNamespace entry sys_id={}", dto.sysId());
+                    continue;
+                }
 
                 KubernetesNamespace namespace = namespaceBySysId.get(dto.sysId());
 
-                if (namespace == null && dto.k8sUid() != null) {
-                    namespace = namespaceByK8sUid.get(dto.k8sUid());
+                if (namespace == null) {
+                    // sys_id is globally unique: the CI may have been moved to another cluster
+                    // in ServiceNow. Re-assign the existing row instead of inserting a duplicate.
+                    namespace = kubernetesNamespaceRepository.findBySysId(dto.sysId()).orElse(null);
+                    if (namespace != null) {
+                        log.info("Re-assigning KubernetesNamespace '{}' to cluster '{}'",
+                                namespace.getName(), cluster.getName());
+                    }
+                }
+
+                if (namespace == null && k8sUid != null) {
+                    namespace = namespaceByK8sUid.get(k8sUid);
                     if (namespace != null) {
                         // Scheduler-created namespace with a different sys_id: reconcile it to
                         // ServiceNow's sys_id so subsequent imports match by sys_id again.
                         log.info("Matched KubernetesNamespace by k8s_uid {} (reconciling sys_id {} -> {})",
-                                dto.k8sUid(), namespace.getSysId(), dto.sysId());
+                                k8sUid, namespace.getSysId(), dto.sysId());
                         namespace.setSysId(dto.sysId());
                     }
                 }
@@ -1642,8 +1725,8 @@ public class SnowService {
                 if (namespace == null) {
                     namespace = new KubernetesNamespace();
                     namespace.setSysId(dto.sysId());
-                    namespace.setCluster(cluster);
                 }
+                namespace.setCluster(cluster);
 
                 updateKubernetesNamespaceFields(namespace, dto);
                 namespace = kubernetesNamespaceRepository.save(namespace);
@@ -1656,30 +1739,117 @@ public class SnowService {
             }
         }
 
-        // Cleanup Namespaces for this Cluster
+        return importedNamespaceSysIds;
+    }
+
+    private void cleanupKubernetesNamespaces(final Long clusterId, final Set<String> importedNamespaceSysIds) {
+        final KubernetesCluster cluster = kubernetesClusterRepository.findById(clusterId).orElse(null);
+        if (cluster == null) {
+            return;
+        }
+// Reload the current state: namespaces may have been moved to another cluster by
+        // the global sys_id lookup during this import.
+        final List<KubernetesNamespace> existingNamespaces =
+                kubernetesNamespaceRepository.findAllByClusterIdWithAppservices(clusterId);
+        final Set<Long> protectedNamespaceIds = existingNamespaces.isEmpty()
+                ? Collections.emptySet()
+                : new HashSet<>(kubernetesNamespaceRepository.findRecentlyCreatedIds(
+                existingNamespaces.stream().map(KubernetesNamespace::getId).toList(),
+                assignmentProtectionHours()));
         for (final KubernetesNamespace namespace : existingNamespaces) {
-            if (!importedNamespaceSysIds.contains(namespace.getSysId())) {
-                // A namespace created by the scheduler while this import was running is
-                // missing from the payload. repository.delete() would cascade to the rows in
-                // kubernetes_namespace_has_appservices without applying the protection
-                // window. Check the namespace's own created_at to keep both the namespace
-                // and its associations when they are still inside the 2h protection window.
-                if (isWithinAssignmentProtection(namespace.getCreatedAt())) {
-                    log.info("Keeping recently created KubernetesNamespace {} (created_at={})",
-                            namespace.getName(), namespace.getCreatedAt());
-                    continue;
-                }
-                kubernetesNamespaceRepository.delete(namespace);
-                log.debug("Deleted KubernetesNamespace (not in import for cluster {}): {}", cluster.getName(), namespace.getName());
+            if (importedNamespaceSysIds.contains(namespace.getSysId())) {
+                continue;
+            }
+            // A namespace created by the scheduler while this import was running is
+            // missing from the payload. Keep the namespace and its associations while
+            // they are still inside the protection window. The database checks
+            // created_at against CURRENT_TIMESTAMP and the protection window.
+            if (protectedNamespaceIds.contains(namespace.getId())) {
+                log.info("Keeping recently created KubernetesNamespace {} (created_at={})",
+                        namespace.getName(), namespace.getCreatedAt());
+                continue;
+            }
+            kubernetesNamespaceRepository.delete(namespace);
+            log.debug("Deleted KubernetesNamespace (not in import for cluster {}): {}",
+                    cluster.getName(), namespace.getName());
+        }
+    }
+
+    /**
+     * ServiceNow may deliver several CIs for the same physical Kubernetes namespace within a
+     * cluster, for example when a CI was re-created: the k8s_uid stays the same while sys_id and
+     * last_discovered change. Since (cluster_id, k8s_uid) is unique, only one row can be stored.
+     * This method selects the CI to import: the one with the most recent last_discovered
+     * timestamp, with a deterministic sys_id tie-break so repeated imports converge to the same row.
+     *
+     * @param namespaceDTOs the namespace CIs of the current cluster
+     * @return map of k8s_uid to the namespace CI to import
+     */
+    private Map<String, SnowDataRequestDTO.KubernetesNamespaceDTO> selectMostRecentNamespacePerK8sUid(
+            final List<SnowDataRequestDTO.KubernetesNamespaceDTO> namespaceDTOs) {
+        final Map<String, SnowDataRequestDTO.KubernetesNamespaceDTO> winnerByK8sUid = new HashMap<>();
+        final Set<String> reportedDuplicates = new HashSet<>();
+
+        for (final SnowDataRequestDTO.KubernetesNamespaceDTO dto : namespaceDTOs) {
+            if (dto == null || dto.sysId() == null) {
+                continue;
+            }
+            final String k8sUid = normalizeK8sUid(dto.k8sUid());
+            if (k8sUid == null) {
+                continue;
+            }
+            final SnowDataRequestDTO.KubernetesNamespaceDTO current = winnerByK8sUid.get(k8sUid);
+            if (current == null) {
+                winnerByK8sUid.put(k8sUid, dto);
+                continue;
+            }
+            if (reportedDuplicates.add(k8sUid)) {
+                log.warn("Duplicate KubernetesNamespace CIs for k8s_uid {}: sys_id '{}' (last_discovered={}) "
+                                + "and sys_id '{}' (last_discovered={}) - importing the most recently discovered one",
+                        k8sUid, current.sysId(), current.lastDiscovered(), dto.sysId(), dto.lastDiscovered());
+            }
+            if (isMoreRecentNamespaceCi(dto, current)) {
+                winnerByK8sUid.put(k8sUid, dto);
             }
         }
+        return winnerByK8sUid;
+    }
+
+    private boolean isMoreRecentNamespaceCi(final SnowDataRequestDTO.KubernetesNamespaceDTO candidate,
+                                            final SnowDataRequestDTO.KubernetesNamespaceDTO current) {
+        final Instant candidateTime = parseSnowInstant(candidate.lastDiscovered());
+        final Instant currentTime = parseSnowInstant(current.lastDiscovered());
+
+        if (candidateTime != null && currentTime != null && !candidateTime.equals(currentTime)) {
+            return candidateTime.isAfter(currentTime);
+        }
+        if ((candidateTime == null) != (currentTime == null)) {
+            // A parseable timestamp always wins over a missing or unparseable one.
+            return candidateTime != null;
+        }
+        // Equal or both missing: deterministic tie-break independent of payload order.
+        return candidate.sysId().compareTo(current.sysId()) > 0;
+    }
+
+    /**
+     * Canonical form of a k8s_uid: surrounding whitespace is removed and blank values are
+     * treated like missing ones (an empty string would occupy the unique slot). The same
+     * normalization is used for the in-memory lookup keys and for the persisted value so
+     * trimmed and untrimmed values never map to different rows.
+     */
+    @Nullable
+    private String normalizeK8sUid(final String k8sUid) {
+        if (k8sUid == null || k8sUid.isBlank()) {
+            return null;
+        }
+        return k8sUid.strip();
     }
 
     private void updateKubernetesNamespaceFields(KubernetesNamespace namespace, SnowDataRequestDTO.KubernetesNamespaceDTO dto) {
         namespace.setName(dto.name());
         namespace.setSysClass(dto.sysClass());
-        namespace.setLastDiscovered(dto.lastDiscovered() != null ? parseSnowDateTime(dto.lastDiscovered()).toInstant() : null);
-        namespace.setK8sUid(dto.k8sUid());
+        namespace.setLastDiscovered(parseSnowInstant(dto.lastDiscovered()));
+        namespace.setK8sUid(normalizeK8sUid(dto.k8sUid()));
         namespace.setEnvironment(parseEnvironmentType(dto.environment()));
     }
 
@@ -1690,11 +1860,11 @@ public class SnowService {
 
         if (!currentSet.equals(incomingSet)) {
             // Only associations older than the protection window are removed (see updateVsAppServiceAssociations)
-            final OffsetDateTime cutoff = assignmentProtectionCutoff();
+            final int protectionHours = assignmentProtectionHours();
             if (cleanIncoming.isEmpty()) {
-                kubernetesNamespaceRepository.deleteAppServiceAssociations(namespaceId, cutoff);
+                kubernetesNamespaceRepository.deleteAppServiceAssociations(namespaceId, protectionHours);
             } else {
-                kubernetesNamespaceRepository.deleteObsoleteAppServiceAssociations(namespaceId, cleanIncoming, cutoff);
+                kubernetesNamespaceRepository.deleteObsoleteAppServiceAssociations(namespaceId, cleanIncoming, protectionHours);
                 kubernetesNamespaceRepository.addAppServiceAssociations(namespaceId, cleanIncoming);
             }
             log.debug("Synchronized AppService associations for namespace ID {}: {} incoming numbers", namespaceId, cleanIncoming.size());
@@ -1793,11 +1963,24 @@ public class SnowService {
 
         try {
             final LocalDateTime localDateTime = LocalDateTime.parse(dateTimeString, SNOW_DATE_FORMATTER);
-            return localDateTime.atOffset(ZoneOffset.UTC).withNano(0);
+            return localDateTime.atZone(ZONE_BERLIN).toOffsetDateTime().withNano(0);
         } catch (DateTimeParseException e) {
             log.warn("Error parsing Snow date: {}", dateTimeString, e);
             return null;
         }
+    }
+
+    /**
+     * Parses a ServiceNow timestamp (which carries no offset and is therefore interpreted in
+     * the API user's time zone, {@code Europe/Berlin}) into an {@link Instant}. Entity
+     * timestamps such as {@code last_discovered} are mapped as {@link Instant}: the value is a
+     * point on the UTC timeline, an offset would not add information. Returns {@code null} if
+     * the input is empty or unparseable.
+     */
+    @Nullable
+    protected Instant parseSnowInstant(final String dateTimeString) {
+        final OffsetDateTime parsed = parseSnowDateTime(dateTimeString);
+        return parsed != null ? parsed.toInstant() : null;
     }
 
     private boolean isTimeChanged(OffsetDateTime current, OffsetDateTime incoming) {
@@ -1813,7 +1996,7 @@ public class SnowService {
 
         try {
             final LocalDateTime localDateTime = LocalDateTime.parse(dateTimeString, SNOW_DATE_FORMATTER_CLOSED_AT);
-            return localDateTime.atOffset(ZoneOffset.UTC);
+            return localDateTime.atZone(ZONE_BERLIN).toOffsetDateTime();
         } catch (DateTimeParseException e) {
             log.warn("Error parsing Snow ClosedAt date: {}", dateTimeString, e);
             return null;
@@ -2024,17 +2207,17 @@ public class SnowService {
     }
 
     private boolean hasServerAssignmentsChanged(final Appservice existing, final SnowDataRequestDTO.AppServiceDTO dto, final Map<String, Server> serversBySnowSysIdMap) {
-        // Bestehende Server-IDs sammeln
+        // Existing server IDs of this AppService
         final Set<Long> existingServerIds = existing.getServers().stream()
                 .map(Server::getId)
                 .collect(Collectors.toSet());
 
-        // Früher Abbruch wenn beide leer sind
+        // Early exit when both sides are empty
         if ((dto.cis() == null || dto.cis().isEmpty()) && existingServerIds.isEmpty()) {
             return false;
         }
 
-        // Neue Server-IDs aus Snow-Daten ermitteln
+        // Collect the server IDs delivered by ServiceNow
         final Set<Long> incomingServerIds = new HashSet<>();
         if (dto.cis() != null) {
             for (final String ciSysId : dto.cis()) {
@@ -2045,7 +2228,23 @@ public class SnowService {
             }
         }
 
-        return !existingServerIds.equals(incomingServerIds);
+        // Additions are always a change
+        if (incomingServerIds.stream().anyMatch(id -> !existingServerIds.contains(id))) {
+            return true;
+        }
+
+        // Removals are only a change when the association is not protected. Associations
+        // created within the protection window are kept by updateServerAssignments even
+        // when they are missing from the ServiceNow payload, so they must not count as a
+        // change here either.
+        final Set<Long> removalCandidates = existingServerIds.stream()
+                .filter(id -> !incomingServerIds.contains(id))
+                .collect(Collectors.toSet());
+        if (removalCandidates.isEmpty()) {
+            return false;
+        }
+        final Set<Long> protectedServerIds = getRecentlyAssignedServerIds(existing.getId());
+        return removalCandidates.stream().anyMatch(id -> !protectedServerIds.contains(id));
     }
 
     private void updateServerAssignments(final Appservice appService, final List<String> ciSysIds, final Map<String, Server> serversBySnowSysIdMap) {
@@ -2060,8 +2259,9 @@ public class SnowService {
             }
         }
 
-        // Load every created_at timestamp of this AppService in one query (performance)
-        final Map<Long, OffsetDateTime> assignmentCreatedAtMap = getAssignmentCreatedAtMap(appService.getId());
+        // Load the server ids of this AppService whose assignment is still inside the
+        // protection window (DB side, one query)
+        final Set<Long> recentlyAssignedServerIds = getRecentlyAssignedServerIds(appService.getId());
 
         final Set<Server> currentServers = new HashSet<>(appService.getServers());
         final Set<Server> serversToRemove = new HashSet<>();
@@ -2072,17 +2272,14 @@ public class SnowService {
             if (incomingServerIds.contains(existingServer.getId())) {
                 continue;
             }
-            final OffsetDateTime assignmentCreatedAt = assignmentCreatedAtMap.get(existingServer.getId());
-            if (isWithinAssignmentProtection(assignmentCreatedAt)) {
-                // Still inside the protection window - keep the association. The import read
-                // ServiceNow before this tagging happened, so a missing entry in the payload
-                // is not proof that the association is obsolete.
-                log.debug("Protected recent assignment: AppService={}, Server={}, created={}",
-                        appService.getNumber(), existingServer.getName(), assignmentCreatedAt);
+            if (recentlyAssignedServerIds.contains(existingServer.getId())) {
+                // Still inside the protection window - keep the association.
+                log.debug("Protected recent assignment: AppService={}, Server={}",
+                        appService.getNumber(), existingServer.getName());
             } else {
                 serversToRemove.add(existingServer);
-                log.debug("Removing assignment (not in Snow data): AppService={}, Server={}, created={}",
-                        appService.getNumber(), existingServer.getName(), assignmentCreatedAt);
+                log.debug("Removing assignment (not in Snow data): AppService={}, Server={}",
+                        appService.getNumber(), existingServer.getName());
             }
         }
 
@@ -2137,8 +2334,7 @@ public class SnowService {
      * Associations that are younger than the protection window are kept.
      */
     private void removeInvalidServersWithProtection(Appservice appService) {
-        // Load all created_at timestamps of this AppService in one query
-        Map<Long, OffsetDateTime> assignmentCreatedAtMap = getAssignmentCreatedAtMap(appService.getId());
+        final Set<Long> recentlyAssignedServerIds = getRecentlyAssignedServerIds(appService.getId());
 
         Set<Server> serversToRemove = new HashSet<>();
 
@@ -2146,58 +2342,32 @@ public class SnowService {
             if (serverRepository.existsById(server.getId())) {
                 continue;
             }
-            OffsetDateTime assignmentCreatedAt = assignmentCreatedAtMap.get(server.getId());
-            if (isWithinAssignmentProtection(assignmentCreatedAt)) {
-                // Association is too recent - keep it (protection against the import timing gap)
-                log.debug("Protected recent assignment from deletion: AppService={}, Server={}, created={}",
-                        appService.getNumber(), server.getName(), assignmentCreatedAt);
+            if (recentlyAssignedServerIds.contains(server.getId())) {
+                log.debug("Protected recent assignment from deletion: AppService={}, Server={}",
+                        appService.getNumber(), server.getName());
             } else {
-                // Association is old enough and the server is gone - it can be removed
                 serversToRemove.add(server);
                 log.debug("Removing invalid server assignment: AppService={}, Server={}",
                         appService.getNumber(), server.getName());
             }
         }
 
-        // Apply only real changes
         if (!serversToRemove.isEmpty()) {
             appService.getServers().removeAll(serversToRemove);
         }
     }
 
     /**
-     * Loads all created_at timestamps of the associations between an AppService and its servers
-     * with a single query.
-     *
-     * @return map of server id -> created_at, expressed as a UTC instant
+     * Returns the server ids of the given AppService whose assignment is still inside the
+     * protection window. The check runs in the database, so the insert done by the
+     * scheduler and this cleanup use the same clock and the same time zone semantics.
+     * A missing AppService id (creation in progress) yields an empty set.
      */
-    private Map<Long, OffsetDateTime> getAssignmentCreatedAtMap(Long appserviceId) {
-        Map<Long, OffsetDateTime> result = new HashMap<>();
-
-        try {
-            List<Object[]> rows = serverRepository.findAllAssignmentCreatedAtByAppserviceId(appserviceId);
-
-            for (Object[] row : rows) {
-                Long serverId = ((Number) row[0]).longValue();
-
-                // A timestamptz column is returned as java.sql.Timestamp. Calling
-                // toLocalDateTime() on it would yield the local wall clock already, so the
-                // additional atOffset(UTC) would shift the value into the future by the
-                // current zone offset and silently stretch the protection window.
-                // Converting via toInstant() keeps the real UTC instant.
-                if (row[1] instanceof java.sql.Timestamp ts) {
-                    result.put(serverId, ts.toInstant().atOffset(ZoneOffset.UTC));
-                } else if (row[1] instanceof java.time.LocalDateTime ldt) {
-                    // Column without time zone information - the value is already UTC wall clock
-                    result.put(serverId, ldt.atOffset(ZoneOffset.UTC));
-                } else if (row[1] instanceof OffsetDateTime odt) {
-                    result.put(serverId, odt.withOffsetSameInstant(ZoneOffset.UTC));
-                }
-            }
-        } catch (Exception e) {
-            log.warn("Could not fetch assignment created_at map for appservice={}", appserviceId, e);
+    private Set<Long> getRecentlyAssignedServerIds(final Long appserviceId) {
+        if (appserviceId == null) {
+            return Collections.emptySet();
         }
-
-        return result;
+        return new HashSet<>(serverRepository.findRecentlyAssignedServerIds(
+                appserviceId, assignmentProtectionHours()));
     }
 }

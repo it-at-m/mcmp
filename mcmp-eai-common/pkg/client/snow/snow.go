@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/it-at-m/mcmp/mcmp-eai-common/pkg/logging"
+	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/clientcredentials"
 )
 
@@ -34,6 +36,13 @@ const (
 	urlDbInstanceToServer = "%s/api/x_lam_lhm_api_gw/view/data/table/x_lam_lhm_api_gw_db_instance_to_server"
 
 	urlIdentifyReconcile = "%s/api/now/identifyreconcile/enhanced"
+	urlVMwareInstance    = "%s/api/x_lam_lhm_cmp/cmdb/cmdb_ci_vmware_instance" // urlVMwareInstance defines the endpoint for VMware instance configuration items in the CMDB.
+	urlChangeNormal      = "%s/api/x_lam_lhm_cmp/change/normal"                // Change management endpoint for Normal Changes
+	urlChangeStandard    = "%s/api/x_lam_lhm_cmp/change/standard"              // Change management endpoint for Standard Changes
+	urlChangeClose       = "%s/api/x_lam_lhm_cmp/change/%s/close"              // urlChangeClose specifies the endpoint for closing a change record, formatted with base URL and change ID.
+	urlQuickDiscovery    = "%s/api/x_lam_lhm_cmp/cmdb/quickdiscovery"          // Quick discovery endpoint
+	urlChangeAddCI       = "%s/api/x_lam_lhm_cmp/change/%s/add-ci"             // urlChangeAddCI specifies the endpoint for adding a CMDB configuration item to a change record, formatted with base URL and change ID.
+	urlIncident          = "%s/api/x_lam_lhm_cmp/incident/basic"               // Incident creation endpoint
 )
 
 // NewClient creates and initializes a new ServiceNow client instance with OAuth2 support and proxy configuration.
@@ -77,8 +86,14 @@ func NewClient(config ClientConfig) (*Client, error) {
 	}
 
 	if config.Debug {
-		c.DebugLogger.EnableDebug()
+		c.EnableDebug()
 	}
+
+	baseUrl, err := extractBaseURL(config.ApiEndpoint)
+	if err != nil {
+		return nil, err
+	}
+	c.baseUrl = baseUrl
 
 	// Format all API endpoint URLs with the provided endpoint
 	c.urlAppservice = fmt.Sprintf(urlAppservice, config.ApiEndpoint)
@@ -93,6 +108,17 @@ func NewClient(config ClientConfig) (*Client, error) {
 	c.urlIdentifyReconcile = fmt.Sprintf(urlIdentifyReconcile, config.ApiEndpoint)
 	c.urlOraclePdbToServer = fmt.Sprintf(urlOraclePdbToServer, config.ApiEndpoint)
 	c.urlDbInstanceToServer = fmt.Sprintf(urlDbInstanceToServer, config.ApiEndpoint)
+	c.urlVMwareInstance = fmt.Sprintf(urlVMwareInstance, config.ApiEndpoint)
+	c.urlChangeNormal = fmt.Sprintf(urlChangeNormal, config.ApiEndpoint)
+	c.urlChangeStandard = fmt.Sprintf(urlChangeStandard, config.ApiEndpoint)
+	c.urlChangeClose = fmt.Sprintf(urlChangeClose, config.ApiEndpoint, "%s")
+	c.urlQuickDiscovery = fmt.Sprintf(urlQuickDiscovery, config.ApiEndpoint)
+	c.urlChangeAddCI = fmt.Sprintf(urlChangeAddCI, config.ApiEndpoint, "%s")
+	c.urlIncident = fmt.Sprintf(urlIncident, config.ApiEndpoint)
+	c.ciLinkTemplate = uiLinkTemplate(config.CiLinkTemplate, defaultCiLinkTemplate, c.baseUrl, 2)
+	c.appServiceLinkTemplate = uiLinkTemplate(config.AppServiceLinkTemplate, defaultAppServiceLinkTemplate, c.baseUrl, 1)
+	c.changeLinkTemplate = uiLinkTemplate(config.ChangeLinkTemplate, defaultChangeLinkTemplate, c.baseUrl, 1)
+	c.incidentLinkTemplate = uiLinkTemplate(config.IncidentLinkTemplate, defaultIncidentLinkTemplate, c.baseUrl, 1)
 
 	// Configure secure TLS settings
 	tlsConfig := &tls.Config{
@@ -116,8 +142,15 @@ func NewClient(config ClientConfig) (*Client, error) {
 			return nil, fmt.Errorf("invalid proxy URL: %w", err)
 		}
 		transport.Proxy = http.ProxyURL(proxyURL)
-		os.Setenv("HTTP_PROXY", config.ProxyURL)
-		os.Setenv("HTTPS_PROXY", config.ProxyURL)
+		// Der Proxy ist bereits fest am Transport konfiguriert. Die
+		// Umgebungsvariablen werden zusätzlich für Bibliotheken gesetzt, die
+		// sie selbst auslesen – ein Fehler hier darf den Aufbau nicht abbrechen.
+		if err := os.Setenv("HTTP_PROXY", config.ProxyURL); err != nil {
+			c.DebugPrintf("failed to set HTTP_PROXY environment variable: %v", err)
+		}
+		if err := os.Setenv("HTTPS_PROXY", config.ProxyURL); err != nil {
+			c.DebugPrintf("failed to set HTTPS_PROXY environment variable: %v", err)
+		}
 		if config.Debug {
 			c.DebugPrintf("Using proxy: %s", config.ProxyURL)
 			c.DebugPrintf("Set proxy environment variables")
@@ -141,7 +174,7 @@ func NewClient(config ClientConfig) (*Client, error) {
 	}
 
 	// Create OAuth2-enabled HTTP client with proxy-enabled base client
-	ctx := context.WithValue(context.Background(), "oauth2.HTTPClient", baseClient)
+	ctx := context.WithValue(context.Background(), oauth2.HTTPClient, baseClient)
 	oauthClient := oauth2Config.Client(ctx)
 	oauthClient.Timeout = config.RequestTimeout
 
@@ -171,24 +204,28 @@ func (c *Client) getRequest(requestUrl string) (string, error) {
 	c.DebugPrintf("url: %s", requestUrl)
 
 	// Create HTTP GET request
-	req, err := http.NewRequest("GET", requestUrl, nil)
+	req, err := http.NewRequest(http.MethodGet, requestUrl, nil)
 	if err != nil {
-		return "", fmt.Errorf("got error %s", err.Error())
+		return "", fmt.Errorf("failed to create HTTP request: %w", err)
 	}
 
 	// OAuth2 authentication is handled automatically by the HTTP client
 	res, err := c.httpClient.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("got error %s", err.Error())
+		// Transport errors (DNS, TCP, TLS, timeout) are returned as *NetworkError
+		// so callers can evaluate them (e.g. retry on temporary errors).
+		return "", newNetworkError(http.MethodGet, requestUrl, err)
 	}
-	defer res.Body.Close()
+	defer func() {
+		if closeErr := res.Body.Close(); closeErr != nil {
+			c.DebugPrintf("failed to close response body: %v", closeErr)
+		}
+	}()
 
 	c.DebugPrintf("status code: %d", res.StatusCode)
 
-	if res.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("HTTP status code: %d", res.StatusCode)
-	}
-
+	// Read the body before checking the status code, so the ServiceNow
+	// message is available for *APIError.
 	b, err := io.ReadAll(res.Body)
 	if err != nil {
 		return "", fmt.Errorf("got error %s", err.Error())
@@ -196,6 +233,12 @@ func (c *Client) getRequest(requestUrl string) (string, error) {
 
 	body := string(b)
 	c.DebugPrintf("body: %s", body)
+
+	if res.StatusCode != http.StatusOK {
+		// HTTP errors are returned as *APIError carrying the status code and,
+		// if present, the ServiceNow message (JSON field "message").
+		return "", newAPIError(res.StatusCode, body)
+	}
 
 	return body, nil
 }
@@ -218,16 +261,17 @@ func (c *Client) postRequest(requestUrl string, jsonData []byte) (string, error)
 	// OAuth2 authentication is handled automatically by the HTTP client
 	res, err := c.httpClient.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("got error %s", err.Error())
+		// Transport errors (DNS, TCP, TLS, timeout) are returned as *NetworkError
+		// so callers can evaluate them (e.g. retry on temporary errors).
+		return "", newNetworkError(http.MethodPost, requestUrl, err)
 	}
-	defer res.Body.Close()
+	defer func() {
+		if closeErr := res.Body.Close(); closeErr != nil {
+			c.DebugPrintf("failed to close response body: %v", closeErr)
+		}
+	}()
 
 	c.DebugPrintf("POST status code: %d", res.StatusCode)
-
-	// Accept both 200 and 201 status codes for POST requests
-	if res.StatusCode != http.StatusOK && res.StatusCode != http.StatusCreated {
-		return "", fmt.Errorf("HTTP status code: %d", res.StatusCode)
-	}
 
 	b, err := io.ReadAll(res.Body)
 	if err != nil {
@@ -237,7 +281,310 @@ func (c *Client) postRequest(requestUrl string, jsonData []byte) (string, error)
 	body := string(b)
 	c.DebugPrintf("POST response body: %s", body)
 
+	// Accept both 200 and 201 status codes for POST requests
+	if res.StatusCode != http.StatusOK && res.StatusCode != http.StatusCreated {
+		// HTTP errors are returned as *APIError carrying the status code and,
+		// if present, the ServiceNow message (JSON field "message").
+		return "", newAPIError(res.StatusCode, body)
+	}
+
 	return body, nil
+}
+
+// CreateNormalChangeTicket CreateChange creates a new change request in ServiceNow.
+// This method sends a change request to the ServiceNow API and returns the created change details.
+//
+// Parameters:
+//   - changeRequest: NormalChangeRequest struct containing callback URL and change details
+//
+// Returns:
+//   - ChangeResponse: The created change response with system ID, number, and other details
+//   - error: Any error that occurred during the API call or JSON parsing
+//
+// Implementation details:
+// - Validates that the change request is properly structured
+// - Serializes the request to JSON
+// - Uses the existing postRequest method for HTTP communication
+// - Handles both 200 and 201 status codes as success
+// - Unmarshals the JSON response into a ChangeResponse struct
+func (c *Client) CreateNormalChangeTicket(changeRequest NormalChangeRequest) (ChangeResponse, error) {
+	// Validate input parameters
+	if changeRequest.CallbackUrl == "" {
+		return ChangeResponse{}, fmt.Errorf("callback URL is required")
+	}
+	if changeRequest.Change.ApplicationService == "" {
+		return ChangeResponse{}, fmt.Errorf("application service is required")
+	}
+	if changeRequest.Change.ShortDescription == "" {
+		return ChangeResponse{}, fmt.Errorf("short description is required")
+	}
+	if changeRequest.Change.Description == "" {
+		return ChangeResponse{}, fmt.Errorf("description is required")
+	}
+	if changeRequest.Change.RequestedBy == "" {
+		return ChangeResponse{}, fmt.Errorf("requested by is required")
+	}
+	if changeRequest.Change.Justification == "" {
+		return ChangeResponse{}, fmt.Errorf("justification is required")
+	}
+	if changeRequest.Change.ImplementationPlan == "" {
+		return ChangeResponse{}, fmt.Errorf("implementation plan is required")
+	}
+	if changeRequest.Change.RiskImpactAnalysis == "" {
+		return ChangeResponse{}, fmt.Errorf("risk impact analysis is required")
+	}
+	if changeRequest.Change.BackoutPlan == "" {
+		return ChangeResponse{}, fmt.Errorf("backout plan is required")
+	}
+	if changeRequest.Variables.Action == "" {
+		return ChangeResponse{}, fmt.Errorf("variable action is required")
+	}
+	// Serialize the change request to JSON
+	jsonData, err := json.Marshal(changeRequest)
+	if err != nil {
+		return ChangeResponse{}, fmt.Errorf("failed to marshal change request: %w", err)
+	}
+	c.DebugPrintf("ServiceNow Change Request: %s\n", jsonData)
+
+	// Make API request using the existing postRequest method
+	resp, err := c.postRequest(c.urlChangeNormal, jsonData)
+	if err != nil {
+		// Typed errors (*APIError / *NetworkError) are returned unchanged so the
+		// caller can evaluate them. For HTTP 4xx responses the error message is
+		// exactly the message returned by ServiceNow (no additional prefix).
+		var apiErr *APIError
+		var netErr *NetworkError
+		if errors.As(err, &apiErr) || errors.As(err, &netErr) {
+			return ChangeResponse{}, err
+		}
+		return ChangeResponse{}, fmt.Errorf("failed to create change: %w", err)
+	}
+
+	// Clean up response string
+	resp = strings.TrimSpace(resp)
+	if resp == "" {
+		return ChangeResponse{}, fmt.Errorf("empty response from ServiceNow")
+	}
+
+	// Parse JSON response into structured data
+	var changeResponse ChangeResponse
+	err = json.Unmarshal([]byte(resp), &changeResponse)
+	if err != nil {
+		return ChangeResponse{}, fmt.Errorf("failed to unmarshal change response: %w", err)
+	}
+	return changeResponse, nil
+}
+
+// CreateIncident creates a new incident in ServiceNow.
+func (c *Client) CreateIncident(incidentRequest IncidentRequest) (IncidentResponse, error) {
+	// Validate input parameters
+	if incidentRequest.CallbackUrl == "" {
+		return IncidentResponse{}, fmt.Errorf("callback URL is required")
+	}
+	if incidentRequest.Incident.ShortDescription == "" {
+		return IncidentResponse{}, fmt.Errorf("short description is required")
+	}
+	if incidentRequest.Incident.Description == "" {
+		return IncidentResponse{}, fmt.Errorf("description is required")
+	}
+	if incidentRequest.Incident.CallerID == "" {
+		return IncidentResponse{}, fmt.Errorf("caller ID is required")
+	}
+
+	// Serialize the request to JSON
+	jsonData, err := json.Marshal(incidentRequest)
+	if err != nil {
+		return IncidentResponse{}, fmt.Errorf("failed to marshal incident request: %w", err)
+	}
+	c.DebugPrintf("ServiceNow Incident Request: %s\n", jsonData)
+
+	// Make API request
+	resp, err := c.postRequest(c.urlIncident, jsonData)
+	if err != nil {
+		return IncidentResponse{}, fmt.Errorf("failed to create incident: %w", err)
+	}
+
+	// Clean up and parse response
+	resp = strings.TrimSpace(resp)
+	if resp == "" {
+		return IncidentResponse{}, fmt.Errorf("empty response from ServiceNow")
+	}
+
+	var incidentResponse IncidentResponse
+	err = json.Unmarshal([]byte(resp), &incidentResponse)
+	if err != nil {
+		return IncidentResponse{}, fmt.Errorf("failed to unmarshal incident response: %w", err)
+	}
+
+	return incidentResponse, nil
+}
+
+// CreateStandardChangeTicket CreateChange creates a new change request in ServiceNow.
+// This method sends a change request to the ServiceNow API and returns the created change details.
+//
+// Parameters:
+//   - changeRequest: StandardChangeRequest struct containing callback URL and change details
+//
+// Returns:
+//   - ChangeResponse: The created change response with system ID, number, and other details
+//   - error: Any error that occurred during the API call or JSON parsing
+//
+// Implementation details:
+// - Validates that the change request is properly structured
+// - Serializes the request to JSON
+// - Uses the existing postRequest method for HTTP communication
+// - Handles both 200 and 201 status codes as success
+// - Unmarshals the JSON response into a ChangeResponse struct
+func (c *Client) CreateStandardChangeTicket(changeRequest StandardChangeRequest) (ChangeResponse, error) {
+	// Validate input parameters
+	if changeRequest.CallbackUrl == "" {
+		return ChangeResponse{}, fmt.Errorf("callback URL is required")
+	}
+	if changeRequest.Change.ApplicationService == "" {
+		return ChangeResponse{}, fmt.Errorf("application service is required")
+	}
+	if changeRequest.Change.ShortDescription == "" {
+		return ChangeResponse{}, fmt.Errorf("short description is required")
+	}
+	if changeRequest.Change.Description == "" {
+		return ChangeResponse{}, fmt.Errorf("description is required")
+	}
+	if changeRequest.Change.RequestedBy == "" {
+		return ChangeResponse{}, fmt.Errorf("requested by is required")
+	}
+	if changeRequest.Change.StandardChangeTemplate == "" {
+		return ChangeResponse{}, fmt.Errorf("standard change template is required")
+	}
+	// Serialize the change request to JSON
+	jsonData, err := json.Marshal(changeRequest)
+	if err != nil {
+		return ChangeResponse{}, fmt.Errorf("failed to marshal change request: %w", err)
+	}
+	c.DebugPrintf("ServiceNow Change Request: %s\n", jsonData)
+
+	// Make API request using the existing postRequest method
+	resp, err := c.postRequest(c.urlChangeStandard, jsonData)
+	if err != nil {
+		// Typed errors (*APIError / *NetworkError) are returned unchanged so the
+		// caller can evaluate them. For HTTP 4xx responses the error message is
+		// exactly the message returned by ServiceNow (no additional prefix).
+		var apiErr *APIError
+		var netErr *NetworkError
+		if errors.As(err, &apiErr) || errors.As(err, &netErr) {
+			return ChangeResponse{}, err
+		}
+		return ChangeResponse{}, fmt.Errorf("failed to create change: %w", err)
+	}
+
+	// Clean up response string
+	resp = strings.TrimSpace(resp)
+	if resp == "" {
+		return ChangeResponse{}, fmt.Errorf("empty response from ServiceNow")
+	}
+
+	// Parse JSON response into structured data
+	var changeResponse ChangeResponse
+	err = json.Unmarshal([]byte(resp), &changeResponse)
+	if err != nil {
+		return ChangeResponse{}, fmt.Errorf("failed to unmarshal change response: %w", err)
+	}
+	return changeResponse, nil
+}
+
+func (c *Client) CloseChangeTicket(changeSysId string, changeCloseRequest ChangeCloseRequest) (ChangeResponse, error) {
+	// Validate input parameters
+	if changeCloseRequest.CloseCode != "successful" && changeCloseRequest.CloseCode != "successful_issues" && changeCloseRequest.CloseCode != "unsuccessful" {
+		return ChangeResponse{}, fmt.Errorf("invalid close code")
+	}
+	if changeCloseRequest.CloseNotes == "" {
+		return ChangeResponse{}, fmt.Errorf("close note is required")
+	}
+	if changeCloseRequest.ActualStartDate == "" {
+		return ChangeResponse{}, fmt.Errorf("actual start date is required")
+	}
+	if changeCloseRequest.ActualEndDate == "" {
+		return ChangeResponse{}, fmt.Errorf("actual end date is required")
+	}
+
+	// Serialize the change request to JSON
+	jsonData, err := json.Marshal(changeCloseRequest)
+	if err != nil {
+		return ChangeResponse{}, fmt.Errorf("failed to marshal change close request: %w", err)
+	}
+	c.DebugPrintf("ServiceNow Change Close Request: %s\n", jsonData)
+
+	// Make API request using the existing postRequest method
+	changeCloseUrl := fmt.Sprintf(c.urlChangeClose, changeSysId)
+	resp, err := c.postRequest(changeCloseUrl, jsonData)
+	if err != nil {
+		return ChangeResponse{}, fmt.Errorf("failed to close change: %w", err)
+	}
+
+	// Clean up response string
+	resp = strings.TrimSpace(resp)
+	if resp == "" {
+		return ChangeResponse{}, fmt.Errorf("empty response from ServiceNow")
+	}
+
+	// Parse JSON response into structured data
+	var changeResponse ChangeResponse
+	err = json.Unmarshal([]byte(resp), &changeResponse)
+	if err != nil {
+		return ChangeResponse{}, fmt.Errorf("failed to unmarshal change response: %w", err)
+	}
+	return changeResponse, nil
+}
+
+func (c *Client) AddCiToChangeTicket(changeSysId string, changeAddCiRequest ChangeAddCiRequest) error {
+	// Validate input parameters
+	if changeSysId == "" {
+		return fmt.Errorf("change sys_id is required")
+	}
+	if changeAddCiRequest.CI == "" {
+		return fmt.Errorf("ci is required")
+	}
+
+	// Serialize the change request to JSON
+	jsonData, err := json.Marshal(changeAddCiRequest)
+	c.DebugPrintf("ServiceNow Change Add CI Request: %s\n", jsonData)
+	if err != nil {
+		return fmt.Errorf("failed to marshal change add ci request: %w", err)
+	}
+	c.DebugPrintf("ServiceNow Change Add CI Request: %s\n", jsonData)
+
+	// Make API request using the existing postRequest method
+	changeAddCiUrl := fmt.Sprintf(c.urlChangeAddCI, changeSysId)
+	c.DebugPrintf("ServiceNow Change Add CI URL: %s\n", changeAddCiUrl)
+	resp, err := c.postRequest(changeAddCiUrl, jsonData)
+	if err != nil {
+		return fmt.Errorf("failed to change add ci: %w", err)
+	}
+	c.DebugPrintf("ServiceNow Change Add CI Response: %s\n", resp)
+	return nil
+}
+
+func (c *Client) QuickDiscovery(quickDiscoveryRequest QuickDiscoveryRequest) error {
+	if quickDiscoveryRequest.CallbackURL == "" {
+		return fmt.Errorf("callback URL is required")
+	}
+	if quickDiscoveryRequest.DiscoveryIP == "" {
+		return fmt.Errorf("discovery ip is required")
+	}
+
+	// Serialize the change request to JSON
+	jsonData, err := json.Marshal(quickDiscoveryRequest)
+	if err != nil {
+		return fmt.Errorf("failed to marshal quick discovery request: %w", err)
+	}
+	c.DebugPrintf("ServiceNow Quick Discovery Request: %s\n", jsonData)
+
+	// Make API request using the existing postRequest method
+	resp, err := c.postRequest(c.urlQuickDiscovery, jsonData)
+	if err != nil {
+		return fmt.Errorf("failed to post quick discovery request: %w", err)
+	}
+	c.DebugPrintf("ServiceNow Quick Discovery Response: %s\n", resp)
+	return nil
 }
 
 // PostData sends JSON data to a ServiceNow endpoint using HTTP POST request with OAuth2 authentication
@@ -251,6 +598,27 @@ func (c *Client) PostData(ctx context.Context, endpoint string, jsonData []byte)
 
 	_, err := c.postRequest(endpoint, jsonData)
 	return err
+}
+
+func (c *Client) FindVMwareInstance(uuid string) ([]CmdbCi, error) {
+	limit := 1000
+
+	params := url.Values{}
+	params.Add("sysparm_limit", fmt.Sprintf("%d", limit))
+	params.Add("bios_uuid", uuid)
+
+	requestURL := fmt.Sprintf("%s?%s", c.urlVMwareInstance, params.Encode())
+	resp, err := c.getRequest(requestURL)
+	if err != nil {
+		return nil, err
+	}
+	resp = strings.TrimSpace(resp)
+	var vmwareInstanceResponse VMwareInstance
+	err = json.Unmarshal([]byte(resp), &vmwareInstanceResponse)
+	if err != nil {
+		return nil, err
+	}
+	return vmwareInstanceResponse.Result, nil
 }
 
 // GetAppServices retrieves all application services from the ServiceNow CMDB.
@@ -343,6 +711,38 @@ func (c *Client) GetCIsForTag(tag string) ([]TagEntry, error) {
 	}
 
 	return tagResponse.Result, nil
+}
+
+func (c *Client) PostTag(tag string, ciSysId string) error {
+	if tag == "" {
+		return fmt.Errorf("tag parameter cannot be empty")
+	}
+	if ciSysId == "" {
+		return fmt.Errorf("ciSysId parameter cannot be empty")
+	}
+	tagRequest := TagPostRequest{
+		Key: "serviceid",
+		CI:  ciSysId,
+	}
+
+	// Serialize the change request to JSON
+	jsonData, err := json.Marshal(tagRequest)
+	if err != nil {
+		return fmt.Errorf("failed to marshal tag request: %w", err)
+	}
+	c.DebugPrintf("ServiceNow Tag Request: %s\n", jsonData)
+
+	// Make API request using the existing postRequest method
+	resp, err := c.postRequest(c.urlTag+url.PathEscape(tag), jsonData)
+	if err != nil {
+		if strings.Contains(err.Error(), "There is already a Key Value record with the specified properties") {
+			c.DebugPrintf("Tag already exists, ignoring error: %v\n", err)
+			return nil
+		}
+		return fmt.Errorf("failed to post tag request: %w", err)
+	}
+	c.DebugPrintf("ServiceNow Tag Response: %s\n", resp)
+	return nil
 }
 
 // GetCmdbCI retrieves a specific Configuration Item (CI) from the CMDB by its system ID.
@@ -1158,17 +1558,38 @@ func (c *Client) IdentifyReconcile(ctx context.Context, payload IdentifyReconcil
 	return &response, nil
 }
 
-// IdentifyReconcilePackageRepository sends a specific payload for a package repository to ServiceNow.
-// It sets the provided name and uses the current time as source_recency_timestamp.
-func (c *Client) IdentifyReconcilePackageRepository(ctx context.Context, repositoryName string) (*IdentifyReconcileResponse, error) {
+// identifyReconcileCI sends the given payload to ServiceNow and returns the CI result
+// for the requested className. It reports an error if the request fails, the reconcile
+// operation returns hasError, or no result item matches the className.
+func (c *Client) identifyReconcileCI(ctx context.Context, payload IdentifyReconcilePayload, className string) (IdentifyReconcileCiResult, error) {
+	resp, err := c.IdentifyReconcile(ctx, payload)
+	if err != nil {
+		return IdentifyReconcileCiResult{}, err
+	}
+	if resp == nil {
+		return IdentifyReconcileCiResult{}, fmt.Errorf("identify reconcile returned an empty response")
+	}
+	if resp.Result.HasError {
+		return IdentifyReconcileCiResult{}, fmt.Errorf("identify reconcile operation reported an error")
+	}
+	ci, ok := resp.findByClassName(className)
+	if !ok {
+		return IdentifyReconcileCiResult{}, fmt.Errorf("identify reconcile result does not contain an item of class %q", className)
+	}
+	return ci, nil
+}
+
+// IdentifyReconcilePackageRepository sends a specific payload for a package repository
+// to ServiceNow and returns the reconciled CI result.
+func (c *Client) IdentifyReconcilePackageRepository(ctx context.Context, repositoryName string) (IdentifyReconcileCiResult, error) {
 	if repositoryName == "" {
-		return nil, fmt.Errorf("repository name is required")
+		return IdentifyReconcileCiResult{}, fmt.Errorf("repository name is required")
 	}
 
 	payload := IdentifyReconcilePayload{
 		Items: []IdentifyReconcileItem{
 			{
-				ClassName: "x_lam_lhm_packag_0_cmdb_ci_package_repository",
+				ClassName: IdentifyReconcilePackageRepositoryClass,
 				Lookup:    []any{},
 				Values: map[string]any{
 					"name":                    repositoryName,
@@ -1184,7 +1605,164 @@ func (c *Client) IdentifyReconcilePackageRepository(ctx context.Context, reposit
 		},
 	}
 
-	return c.IdentifyReconcile(ctx, payload)
+	return c.identifyReconcileCI(ctx, payload, IdentifyReconcilePackageRepositoryClass)
+}
+
+// IdentifyReconcileLoadBalancer sends a specific payload for a load balancer (BIG-IP device
+// and its load balancer service) to ServiceNow and returns the reconciled load balancer
+// service CI result.
+func (c *Client) IdentifyReconcileLoadBalancer(ctx context.Context, serviceName, serviceHostname, serviceIP string, servicePort int, serialNumber, lbName string) (IdentifyReconcileCiResult, error) {
+	if serviceName == "" {
+		return IdentifyReconcileCiResult{}, fmt.Errorf("LB service name is required")
+	}
+	if serialNumber == "" {
+		return IdentifyReconcileCiResult{}, fmt.Errorf("LB serial number is required")
+	}
+	if lbName == "" {
+		return IdentifyReconcileCiResult{}, fmt.Errorf("LB name is required")
+	}
+
+	now := time.Now().Format("2006-01-02 15:04:05")
+
+	payload := IdentifyReconcilePayload{
+		Items: []IdentifyReconcileItem{
+			{
+				ClassName: "cmdb_ci_lb_service",
+				Lookup:    []any{},
+				Values: map[string]any{
+					"name":                    serviceName,
+					"ip_address":              serviceIP,
+					"port":                    servicePort,
+					"host_name":               serviceHostname,
+					"life_cycle_stage":        "Operational",
+					"life_cycle_stage_status": "In Use",
+				},
+				InternalID: "cmdb_ci_lb_service",
+				SysObjectSourceInfo: &SysObjectSourceInfo{
+					SourceName:             "MCMP",
+					SourceRecencyTimestamp: now,
+				},
+			},
+			{
+				ClassName: "cmdb_ci_lb_bigip",
+				Lookup: []any{
+					IdentifyReconcileLookupEntry{
+						ClassName: "cmdb_serial_number",
+						Values: map[string]any{
+							"serial_number_type": "chassis",
+							"serial_number":      serialNumber,
+						},
+						SysObjectSourceInfo: &SysObjectSourceInfo{
+							SourceName:             "MCMP",
+							SourceRecencyTimestamp: now,
+						},
+					},
+				},
+				Values: map[string]any{
+					"serial_number": serialNumber,
+					"name":          lbName,
+				},
+				InternalID: "cmdb_ci_lb_bigip",
+				SysObjectSourceInfo: &SysObjectSourceInfo{
+					SourceName:             "MCMP",
+					SourceRecencyTimestamp: now,
+				},
+			},
+		},
+		Relations: []IdentifyReconcileRelation{
+			{
+				Type:     "Runs on::Runs",
+				ParentID: "cmdb_ci_lb_service",
+				ChildID:  "cmdb_ci_lb_bigip",
+			},
+		},
+		ReferenceItems: []IdentifyReconcileReferenceItem{
+			{
+				ReferenceField: "load_balancer",
+				Referenced:     "cmdb_ci_lb_bigip",
+				ReferencedBy:   "cmdb_ci_lb_service",
+				SysRelSourceInfo: &SysRelSourceInfo{
+					SourceName: "MCMP",
+				},
+			},
+		},
+	}
+
+	return c.identifyReconcileCI(ctx, payload, IdentifyReconcileLbServiceClass)
+}
+
+// IdentifyReconcileKubernetesNamespace sends a specific payload for a Kubernetes namespace and its
+// cluster to ServiceNow and returns the reconciled Kubernetes namespace CI result.
+func (c *Client) IdentifyReconcileKubernetesNamespace(ctx context.Context, k8sUID, name, clusterK8sUID string, environment CMDBEnvironment) (IdentifyReconcileCiResult, error) {
+	if k8sUID == "" {
+		return IdentifyReconcileCiResult{}, fmt.Errorf("kubernetes namespace UID is required")
+	}
+	if name == "" {
+		return IdentifyReconcileCiResult{}, fmt.Errorf("kubernetes namespace name is required")
+	}
+	if clusterK8sUID == "" {
+		return IdentifyReconcileCiResult{}, fmt.Errorf("kubernetes cluster UID is required")
+	}
+	// Validated after the UID checks so the existing negative test cases
+	// (empty UID/name) keep their previous behaviour.
+	if err := environment.Validate(); err != nil {
+		return IdentifyReconcileCiResult{}, fmt.Errorf("kubernetes namespace environment: %w", err)
+	}
+
+	now := time.Now().Format("2006-01-02 15:04:05")
+	namespaceK8sUID := fmt.Sprintf("%s - %s", k8sUID, name)
+
+	payload := IdentifyReconcilePayload{
+		Items: []IdentifyReconcileItem{
+			{
+				ClassName: "cmdb_ci_kubernetes_namespace",
+				Lookup:    []any{},
+				Values: map[string]any{
+					"k8s_uid":                 namespaceK8sUID,
+					"name":                    name,
+					"environment":             environment.String(),
+					"life_cycle_stage":        "Operational",
+					"life_cycle_stage_status": "In Use",
+				},
+				InternalID: "namespace_node",
+				SysObjectSourceInfo: &SysObjectSourceInfo{
+					SourceName:             "MCMP",
+					SourceRecencyTimestamp: now,
+				},
+			},
+			{
+				ClassName: "cmdb_ci_kubernetes_cluster",
+				Lookup:    []any{},
+				Values: map[string]any{
+					"k8s_uid": clusterK8sUID,
+				},
+				InternalID: "cluster_node",
+				SysObjectSourceInfo: &SysObjectSourceInfo{
+					SourceName:             "MCMP",
+					SourceRecencyTimestamp: now,
+				},
+			},
+		},
+		Relations: []IdentifyReconcileRelation{
+			{
+				Type:     "Contains::Contained by",
+				ParentID: "cluster_node",
+				ChildID:  "namespace_node",
+			},
+		},
+		ReferenceItems: []IdentifyReconcileReferenceItem{
+			{
+				ReferenceField: "cluster",
+				Referenced:     "cluster_node",
+				ReferencedBy:   "namespace_node",
+				SysRelSourceInfo: &SysRelSourceInfo{
+					SourceName: "MCMP",
+				},
+			},
+		},
+	}
+
+	return c.identifyReconcileCI(ctx, payload, IdentifyReconcileKubernetesNamespaceClass)
 }
 
 func buildTagClassQuery(classes []string) string {
@@ -1196,4 +1774,17 @@ func buildTagClassQuery(classes []string) string {
 		queries = append(queries, fmt.Sprintf("configuration_item.sys_class_nameINSTANCEOF%s", class))
 	}
 	return "^" + strings.Join(queries, "^OR")
+}
+
+func extractBaseURL(fullURL string) (string, error) {
+	// URL parsen
+	parsedURL, err := url.Parse(fullURL)
+	if err != nil {
+		return "", fmt.Errorf("error parsing the URL: %w", err)
+	}
+
+	// Base-URL zusammensetzen (Schema + Host)
+	baseURL := fmt.Sprintf("%s://%s", parsedURL.Scheme, parsedURL.Host)
+
+	return baseURL, nil
 }

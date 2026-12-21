@@ -9,6 +9,7 @@ const (
 	QuickdiscoveryStatusNew                               QuickdiscoveryStatus = "new"
 	QuickdiscoveryStatusSkipped                           QuickdiscoveryStatus = "skipped"
 	QuickdiscoveryStatusWaiting                           QuickdiscoveryStatus = "waiting"
+	QuickdiscoveryStatusWaitingForDataImport              QuickdiscoveryStatus = "waiting_for_data_import"
 	QuickdiscoveryStatusSuccessful                        QuickdiscoveryStatus = "successful"
 	QuickdiscoveryStatusFailed                            QuickdiscoveryStatus = "failed"
 	QuickdiscoveryStatusError                             QuickdiscoveryStatus = "error"

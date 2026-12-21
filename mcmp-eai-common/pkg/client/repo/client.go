@@ -24,9 +24,9 @@ func NewClient(config Config, logger logging.Logger) (*Client, error) {
 	}
 
 	httpClientConfig := httpclient.Config{
-		Username:        config.Username,
-		Password:        config.Password,
-		EnableTLSVerify: config.VerifyTLS,
+		Username:           config.Username,
+		Password:           config.Password,
+		InsecureSkipVerify: config.InsecureSkipVerify,
 	}
 
 	client, err := httpclient.NewClient(httpClientConfig, logger)
@@ -40,6 +40,12 @@ func NewClient(config Config, logger logging.Logger) (*Client, error) {
 		baseURL: baseURL,
 		logger:  logger,
 	}, nil
+}
+
+// RepositoryName returns the name of the repository this client points to,
+// derived from the hostname of the configured RepoUrl.
+func (c *Client) RepositoryName() string {
+	return c.config.RepositoryName()
 }
 
 // ListRepositories fetches the directory listing page and extracts repository names.

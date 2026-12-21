@@ -22,15 +22,20 @@ import (
 
 // Config holds the configuration for the universal HTTP client
 type Config struct {
-	Username        string
-	Password        string
-	BearerToken     string
-	ProxyURL        string
-	RequestTimeout  time.Duration
-	MaxRetries      int
-	RetryDelay      time.Duration
-	EnableTLSVerify bool
-	Debug           bool
+	Username       string
+	Password       string
+	BearerToken    string
+	ProxyURL       string
+	RequestTimeout time.Duration
+	MaxRetries     int
+	RetryDelay     time.Duration
+	Debug          bool
+
+	// InsecureSkipVerify disables TLS certificate verification.
+	// The zero value (false) keeps verification enabled; this is the only way to
+	// turn it off, so a missing or misspelled key can never silently downgrade
+	// the connection.
+	InsecureSkipVerify bool
 }
 
 // Client is a generic HTTP client wrapper with retry logic and optimized transport
@@ -75,7 +80,7 @@ func NewClient(config Config, logger logging.Logger) (*Client, error) {
 	// Configure secure TLS settings
 	tlsConfig := &tls.Config{
 		MinVersion:         tls.VersionTLS12,
-		InsecureSkipVerify: !config.EnableTLSVerify,
+		InsecureSkipVerify: config.InsecureSkipVerify, //nolint:gosec // opt-in only, never the default
 	}
 
 	// Configure HTTP transport with optimized settings
@@ -137,8 +142,13 @@ func (c *Client) DoWithRetry(ctx context.Context, req *http.Request) ([]byte, in
 
 	var lastErr error
 	var resp *http.Response
+	// attempts counts the requests that were actually sent. The loop can end early
+	// (a non-retryable error breaks out), so the closing error must not claim the
+	// configured maximum - "6 attempts" after a 100 ms DNS failure is misleading.
+	attempts := 0
 
 	for attempt := 0; attempt <= c.config.MaxRetries; attempt++ {
+		attempts = attempt + 1
 		if attempt > 0 {
 			// Exponential backoff with Jitter
 			baseDelay := c.config.RetryDelay * time.Duration(1<<uint(attempt-1)) // 1,2,4,...
@@ -177,8 +187,10 @@ func (c *Client) DoWithRetry(ctx context.Context, req *http.Request) ([]byte, in
 		if err == nil {
 			c.logger.DebugPrintf("Request succeeded after %v (attempt %d). Status: %d", duration, attempt+1, resp.StatusCode)
 
-			// If status is OK-ish (2xx), or CLIENT ERROR (4xx), return immediately (don't retry 4xx)
-			if resp.StatusCode < 500 {
+			// 2xx and most 4xx responses are returned immediately. 429 Too Many
+			// Requests is retried like a 5xx: the backoff is exactly what the
+			// server asks for.
+			if resp.StatusCode < 500 && resp.StatusCode != http.StatusTooManyRequests {
 				body, err := io.ReadAll(resp.Body)
 				_ = resp.Body.Close()
 				if err != nil {
@@ -202,12 +214,12 @@ func (c *Client) DoWithRetry(ctx context.Context, req *http.Request) ([]byte, in
 			time.Sleep(100 * time.Millisecond) // Short pause for very fast failures
 		}
 
-		if !c.isRetryableError(err) {
+		if !c.isRetryableError(err) || !isRetryableForMethod(req.Method, err) {
 			break
 		}
 	}
 
-	return nil, 0, fmt.Errorf("request failed after %d attempts: %w", c.config.MaxRetries+1, lastErr)
+	return nil, 0, fmt.Errorf("request failed after %d of %d attempts: %w", attempts, c.config.MaxRetries+1, lastErr)
 }
 
 // Get performs a GET request to the specified URL with retry logic.
@@ -336,12 +348,15 @@ func (c *Client) isRetryableError(err error) bool {
 		return true
 	}
 
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+
 	errStr := err.Error()
 	if strings.Contains(errStr, "timeout") ||
 		strings.Contains(errStr, "deadline exceeded") ||
 		strings.Contains(errStr, "connection reset") ||
-		strings.Contains(errStr, "connection refused") ||
-		strings.Contains(errStr, "EOF") {
+		strings.Contains(errStr, "connection refused") {
 		return true
 	}
 
@@ -375,4 +390,21 @@ func (t *authTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 
 	return t.Transport.RoundTrip(req)
+}
+
+// isRetryableForMethod narrows the generic retry classification for
+// non-idempotent methods. A POST that already reached the server must not be
+// repeated blindly - the import could be applied twice.
+func isRetryableForMethod(method string, err error) bool {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return true
+	}
+
+	var opErr *net.OpError
+	if errors.As(err, &opErr) && opErr.Op == "dial" {
+		return true
+	}
+	var dnsErr *net.DNSError
+	return errors.As(err, &dnsErr)
 }

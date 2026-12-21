@@ -1,6 +1,7 @@
 package logging
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -12,22 +13,19 @@ import (
 )
 
 // SetupGlobalLogger initializes a StructuredLogger with defaults and redirects standard library logging.
-// This allows for a one-line setup in applications.
 func SetupGlobalLogger(config LogConfig) (*StructuredLogger, error) {
-	// 1. Apply defaults to ensure valid configuration
+	if err := config.Validate(); err != nil {
+		return nil, err
+	}
 	config.SetDefaults()
 
-	// 2. Create the structured logger
 	logger, err := NewStructuredLogger(config)
 	if err != nil {
 		return nil, err
 	}
 
-	// 3. Redirect standard library "log" output to this logger's writer
-	// This ensures dependencies using log.Println also go to our structured output
 	log.SetOutput(logger.GetWriter())
 	log.SetPrefix("[STDLIB] ")
-	// Remove flags like Ldate | Ltime because our handler already adds timestamps
 	log.SetFlags(0)
 
 	return logger, nil
@@ -38,8 +36,21 @@ func SetupGlobalLogger(config LogConfig) (*StructuredLogger, error) {
 // It wraps Go's structured logging (slog) with additional functionality for
 // production use cases like file rotation and retention policies.
 type StructuredLogger struct {
-	logger *slog.Logger
-	writer io.Writer // Store the writer for external use
+	logger  *slog.Logger
+	writer  io.Writer // Store the writer for external use
+	closers []io.Closer
+}
+
+// Close flushes and closes the underlying writers, e.g. the rotating log file.
+// Without it the last lines written by a short lived cronjob container can be
+// lost because lumberjack buffers writes.
+func (sl *StructuredLogger) Close() error {
+	var err error
+	for _, c := range sl.closers {
+		err = errors.Join(err, c.Close())
+	}
+	sl.closers = nil
+	return err
 }
 
 // NewStructuredLogger creates a new StructuredLogger instance with the specified configuration.
@@ -65,79 +76,88 @@ type StructuredLogger struct {
 //	}
 //	logger, err := NewStructuredLogger(config)
 func NewStructuredLogger(config LogConfig) (*StructuredLogger, error) {
+	config.SetDefaults()
+
 	// Parse log level
 	var level slog.Level
 	switch strings.ToUpper(config.Level) {
-	case "DEBUG":
+	case LevelDebug:
 		level = slog.LevelDebug
-	case "INFO":
+	case LevelInfo:
 		level = slog.LevelInfo
-	case "WARN":
+	case LevelWarn:
 		level = slog.LevelWarn
-	case "ERROR":
+	case LevelError:
 		level = slog.LevelError
 	default:
 		level = slog.LevelInfo
 	}
 
-	// Configure output destination
-	var writer io.Writer
-	var lumberjackLogger *lumberjack.Logger
+	// Configure the rotating file writer once; the output switch below only
+	// decides whether it is used directly, wrapped or not at all.
+	var rotator *lumberjack.Logger
+	if isFileOutput(config.Output) {
+		rotator = &lumberjack.Logger{
+			Filename:   config.Filename,
+			MaxSize:    config.MaxSize,
+			MaxBackups: config.MaxBackups,
+			MaxAge:     config.MaxAge,
+			Compress:   config.Compress,
+		}
 
+		// lumberjack opens the file lazily on the first write and slog discards the
+		// error returned by the handler. Without this check a typo in Filename or a
+		// missing permission silences the whole run: the process keeps going, every
+		// log line is lost and only the final error on stderr stays visible.
+		//
+		// A configured log file that cannot be written is a configuration error, so
+		// this fails even for Output = "both" where stderr would still work. Silently
+		// downgrading the configured destination would hide the broken setup.
+		if err := checkWritable(rotator.Filename); err != nil {
+			return nil, err
+		}
+	}
+
+	var writer io.Writer
 	switch strings.ToLower(config.Output) {
-	case "console":
-		writer = os.Stderr
-	case "file":
-		if config.Filename == "" {
-			config.Filename = "application.log"
-		}
-		lumberjackLogger = &lumberjack.Logger{
-			Filename:   config.Filename,
-			MaxSize:    config.MaxSize,
-			MaxBackups: config.MaxBackups,
-			MaxAge:     config.MaxAge,
-			Compress:   config.Compress,
-		}
-		writer = lumberjackLogger
-	case "both":
-		if config.Filename == "" {
-			config.Filename = "application.log"
-		}
-		lumberjackLogger = &lumberjack.Logger{
-			Filename:   config.Filename,
-			MaxSize:    config.MaxSize,
-			MaxBackups: config.MaxBackups,
-			MaxAge:     config.MaxAge,
-			Compress:   config.Compress,
-		}
-		writer = io.MultiWriter(os.Stderr, lumberjackLogger)
+	case OutputFile:
+		writer = rotator
+	case OutputBoth:
+		writer = io.MultiWriter(os.Stderr, rotator)
 	default:
 		writer = os.Stderr
 	}
 
-	// Create structured logger with configurable format
 	opts := &slog.HandlerOptions{
 		Level: level,
 	}
 
 	var handler slog.Handler
 	switch strings.ToLower(config.Format) {
-	case "json":
+	case FormatJSON:
 		handler = slog.NewJSONHandler(writer, opts)
-	case "text":
+	case FormatText:
 		handler = slog.NewTextHandler(writer, opts)
-	case "plain":
-		handler = NewPlainTextHandler(writer, level)
 	default:
-		// Default to text format for better readability
-		handler = slog.NewTextHandler(writer, opts)
+		handler = NewPlainTextHandler(writer, level)
 	}
+
+	// Stamp the PID on every record. Several instances write into the same log
+	// file (a slow run overlaps the next cron start), and without the PID a line
+	// of the dying instance looks like it belongs to the running one.
+	handler = handler.WithAttrs([]slog.Attr{slog.Int(KeyPID, os.Getpid())})
 
 	logger := slog.New(handler)
 
+	var closers []io.Closer
+	if rotator != nil {
+		closers = append(closers, rotator)
+	}
+
 	return &StructuredLogger{
-		logger: logger,
-		writer: writer,
+		logger:  logger,
+		writer:  writer,
+		closers: closers,
 	}, nil
 }
 
@@ -187,4 +207,17 @@ func (sl *StructuredLogger) DebugPrintf(format string, args ...interface{}) {
 // This can be useful for integrating with other logging systems like GORM.
 func (sl *StructuredLogger) GetWriter() io.Writer {
 	return sl.writer
+}
+
+// checkWritable verifies that a log file can be created or appended to without
+// changing its content. The file is opened once and closed again; the actual
+// writing is still done by lumberjack.
+//
+// The permission 0644 matches what lumberjack itself uses for a new file.
+func checkWritable(filename string) error {
+	f, err := os.OpenFile(filename, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return fmt.Errorf("log file %q is not writable: %w", filename, err)
+	}
+	return f.Close()
 }

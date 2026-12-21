@@ -4,12 +4,12 @@ import (
 	"time"
 )
 
-type JobNode struct {
+type AwxNode struct {
 	ID                 int64      `gorm:"column:id;primaryKey;autoIncrement" json:"id"`
 	Version            int64      `gorm:"column:version;not null;default:0" json:"version"`
 	CreatedAt          time.Time  `gorm:"column:created_at;default:CURRENT_TIMESTAMP" json:"created_at"`
 	UpdatedAt          time.Time  `gorm:"column:updated_at;default:CURRENT_TIMESTAMP" json:"updated_at"`
-	JobID              int64      `gorm:"column:job_id;not null" json:"job_id"`
+	AwxJobID           int64      `gorm:"column:awx_job_id;not null" json:"awx_job_id"`
 	NodeID             int64      `gorm:"column:node_id;not null" json:"node_id"`
 	NodeAlias          *string    `gorm:"column:node_alias" json:"node_alias"`
 	NodeIdentifier     *string    `gorm:"column:node_identifier" json:"node_identifier"`
@@ -42,6 +42,6 @@ type JobNode struct {
 	JobArtifacts       *string    `gorm:"column:job_artifacts;type:text" json:"job_artifacts"`
 }
 
-func (JobNode) TableName() string {
-	return "cmp.job_nodes"
+func (AwxNode) TableName() string {
+	return "cmp.awx_nodes"
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/it-at-m/mcmp/mcmp-eai-common/pkg/logging"
@@ -29,11 +30,16 @@ type (
 	}
 
 	Config struct {
-		RepoUrl   string `mapstructure:"RepoUrl"`
-		Username  string `mapstructure:"Username"`
-		Password  string `mapstructure:"Password"`
-		Enabled   bool   `mapstructure:"Enabled"`
-		VerifyTLS bool   `mapstructure:"VerifyTLS"`
+		RepoUrl  string `mapstructure:"RepoUrl"`
+		Username string `mapstructure:"Username"`
+		Password string `mapstructure:"Password"`
+		Enabled  bool   `mapstructure:"Enabled"`
+
+		// InsecureSkipVerify disables TLS certificate verification. The zero
+		// value keeps verification enabled, so a missing or misspelled key can
+		// never silently downgrade the connection.
+		InsecureSkipVerify bool `mapstructure:"InsecureSkipVerify"`
+
 		// StatusPath is the path of the lock status file relative to RepoUrl (default: DefaultStatusPath).
 		StatusPath string `mapstructure:"StatusPath"`
 	}
@@ -76,6 +82,13 @@ func (s *RepoStatus) StatusFor(name string) string {
 	return StatusOpen
 }
 
+// IsEnabled reports whether this source is configured to run. It is part of
+// runner.SourceConfig, so the runner filters disabled sources centrally instead
+// of every EAI re-implementing that loop.
+func (c Config) IsEnabled() bool {
+	return c.Enabled
+}
+
 // statusPath returns the configured status file path relative to the repo url, or DefaultStatusPath.
 func (c *Config) statusPath() string {
 	path := strings.TrimLeft(strings.TrimSpace(c.StatusPath), "/")
@@ -85,11 +98,19 @@ func (c *Config) statusPath() string {
 	return path
 }
 
-func (c *Config) Validate() error {
+func (c *Config) RepositoryName() string {
+	repoURL := strings.TrimSpace(c.RepoUrl)
+	if u, err := url.Parse(repoURL); err == nil && u.Hostname() != "" {
+		return u.Hostname()
+	}
+	return repoURL
+}
+
+func (c Config) Validate() error {
 	if !c.Enabled {
 		return nil // Disabled configurations don't need validation
 	}
-	if c.RepoUrl == "" {
+	if strings.TrimSpace(c.RepoUrl) == "" {
 		return ErrRepoUrlRequired
 	}
 	return nil

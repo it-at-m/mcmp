@@ -1,5 +1,9 @@
 package db
 
+// ConfigAwx represents a row of cmp.config_awx.
+// The password is stored encrypted (pgp_sym_encrypt) in api_password_encrypted;
+// ApiPassword only holds the decrypted value and is therefore never persisted
+// through GORM (gorm:"-").
 type ConfigAwx struct {
 	ID             int64   `gorm:"primaryKey;autoIncrement" json:"id"`
 	ApiDescription *string `gorm:"size:100" json:"api_description"`
@@ -7,6 +11,18 @@ type ConfigAwx struct {
 	ApiPassword    string  `gorm:"-" json:"api_password"`
 	ApiEndpoint    string  `gorm:"size:500;not null;uniqueIndex:unique_config_awx_api_endpoint" json:"api_endpoint"`
 	Enabled        bool    `gorm:"not null;default:false" json:"enabled"`
+
+	// MaxJobsPerMinute limits the number of AWX jobs started per minute
+	// (DB check constraint: 1..1000).
+	MaxJobsPerMinute int `gorm:"not null;default:20" json:"max_jobs_per_minute"`
+
+	// CapacityGreedinessPct defines how much of the reported capacity is used
+	// (DB check constraint: 1..100).
+	CapacityGreedinessPct int `gorm:"not null;default:80" json:"capacity_greediness_pct"`
+
+	// SyntheticPerJobCapacity is the assumed capacity per job if AWX reports none
+	// (DB check constraint: 1..100).
+	SyntheticPerJobCapacity int `gorm:"not null;default:10" json:"synthetic_per_job_capacity"`
 }
 
 func (ConfigAwx) TableName() string {

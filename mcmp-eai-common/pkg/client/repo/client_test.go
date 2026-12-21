@@ -125,6 +125,23 @@ func newTestClient(fake *fakeHTTPClient) *Client {
 	return &Client{client: fake, baseURL: "https://repo.example.com/", logger: logging.NewNoOpLogger()}
 }
 
+func TestConfig_RepositoryName(t *testing.T) {
+	cases := map[string]string{
+		"https://repo1.example.com":          "repo1.example.com",
+		"https://repo1.example.com/":         "repo1.example.com",
+		"https://repo1.example.com/sub/path": "repo1.example.com",
+		"https://repo1.example.com:8443":     "repo1.example.com",
+		"http://user:pass@repo1.example.com": "repo1.example.com",
+		"repo1.example.com":                  "repo1.example.com",
+	}
+	for repoURL, expected := range cases {
+		cfg := Config{RepoUrl: repoURL}
+		if got := cfg.RepositoryName(); got != expected {
+			t.Errorf("RepositoryName(%q) = %s, expected %s", repoURL, got, expected)
+		}
+	}
+}
+
 func TestGetRepoStatus(t *testing.T) {
 	fake := &fakeHTTPClient{
 		statusCode: http.StatusOK,

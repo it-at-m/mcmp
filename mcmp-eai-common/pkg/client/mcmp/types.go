@@ -1,7 +1,7 @@
 package mcmp
 
-// OracleServer represents the data structure returned by the Oracle DB controller's server list endpoint.
-type OracleServer struct {
+type DatabaseServer struct {
 	FQDN string `json:"fqdn"`
-	PDB  string `json:"pdb"`
+	SID  string `json:"sid,omitempty"`
+	PDB  string `json:"pdb,omitempty"`
 }

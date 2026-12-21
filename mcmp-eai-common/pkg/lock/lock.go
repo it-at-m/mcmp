@@ -101,7 +101,10 @@ func Acquire(appname string) (release func(), err error) {
 
 		// Check if the process holding the lock is still alive.
 		if isProcessRunning(oldPID) {
-			return nil, fmt.Errorf("%w (PID: %d)", ErrAlreadyRunning, oldPID)
+			// The lock file path is part of the message on purpose: the lock is
+			// taken before a logger exists, so this string is the only hint which
+			// file has to be inspected or removed.
+			return nil, fmt.Errorf("%w (PID: %d, lock file: %s)", ErrAlreadyRunning, oldPID, lockFilePath)
 		}
 
 		// The old process is dead -> Delete stale lock file and retry.

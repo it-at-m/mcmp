@@ -9,7 +9,7 @@ import jakarta.validation.constraints.NotNull;
 import lombok.Getter;
 import lombok.Setter;
 
-import java.time.OffsetDateTime;
+import java.time.Instant;
 import java.util.LinkedHashSet;
 import java.util.Set;
 
@@ -34,19 +34,13 @@ public class Repository extends AbstractEntity {
     private String snowSysClass;
 
     @Column(name = "snow_last_discovered")
-    private OffsetDateTime snowLastDiscovered;
+    private Instant snowLastDiscovered;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "lock_status", nullable = false)
     private RepositoryLockStatus lockStatus = RepositoryLockStatus.LOCKED;
-
-    public boolean isLocked() {
-        return lockStatus == RepositoryLockStatus.LOCKED;
-    }
-
     @Column(name = "repository_url")
     private String repositoryUrl;
-
     @ManyToMany
     @JoinTable(
             name = "repository_assignment",
@@ -54,7 +48,6 @@ public class Repository extends AbstractEntity {
             inverseJoinColumns = @JoinColumn(name = "server_id")
     )
     private Set<Server> servers = new LinkedHashSet<>();
-
     @ManyToMany
     @JoinTable(
             name = "repository_has_appservices",
@@ -62,11 +55,13 @@ public class Repository extends AbstractEntity {
             inverseJoinColumns = @JoinColumn(name = "appservice_id")
     )
     private Set<Appservice> appservices = new LinkedHashSet<>();
-
     @Enumerated(EnumType.STRING)
     @Column(name = "source", nullable = false, length = 32)
     private RepositorySource source = RepositorySource.UNKNOWN;
-
     @Column(name = "repository_name")
     private String repositoryName;
+
+    public boolean isLocked() {
+        return lockStatus == RepositoryLockStatus.LOCKED;
+    }
 }

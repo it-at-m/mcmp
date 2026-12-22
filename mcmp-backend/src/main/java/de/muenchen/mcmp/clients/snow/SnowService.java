@@ -1195,7 +1195,7 @@ public class SnowService {
 
                 if (repo != null) {
                     importedRepoIds.add(repo.getId());
-                    final OffsetDateTime lastDiscovered = parseSnowDateTime(dto.lastDiscovered());
+                    final Instant lastDiscovered = parseSnowInstant(dto.lastDiscovered());
 
                     if (!Objects.equals(repo.getSnowName(), dto.name()) ||
                             !Objects.equals(repo.getSnowSysId(), dto.sysId()) ||
@@ -1987,6 +1987,12 @@ public class SnowService {
         if (current == null && incoming == null) return false;
         if (current == null || incoming == null) return true;
         return !current.toInstant().equals(incoming.toInstant());
+    }
+
+    private boolean isTimeChanged(Instant current, Instant incoming) {
+        if (current == null && incoming == null) return false;
+        if (current == null || incoming == null) return true;
+        return !current.equals(incoming);
     }
 
     protected OffsetDateTime parseSnowDateTimeClosedAt(final String dateTimeString) {

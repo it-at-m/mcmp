@@ -1163,14 +1163,17 @@ public class SnowService {
 
         final List<Repository> allRepos = repositoryRepository.findAllWithAppservices();
 
-        // Map for SysId lookup
+        // Map for SysId lookup. The unique index uq_repository_snow_sys_id guarantees a single
+        // row per sys_id; the merge function is a defensive fallback only.
         final Map<String, Repository> repoBySysId = allRepos.stream()
                 .filter(r -> r.getSnowSysId() != null)
-                .collect(Collectors.toMap(Repository::getSnowSysId, Function.identity()));
+                .collect(Collectors.toMap(Repository::getSnowSysId, Function.identity(), (existing, replacement) -> existing));
 
-        // Map for Name lookup (fallback)
-        final Map<String, Repository> repoByName = allRepos.stream()
-                .collect(Collectors.toMap(Repository::getName, Function.identity(), (existing, replacement) -> existing));
+        // Map for Name lookup (fallback). Groups by the trimmed name so ambiguous names
+        // are detected independent of surrounding whitespace.
+        final Map<String, List<Repository>> reposByName = allRepos.stream()
+                .filter(r -> r.getName() != null && !r.getName().isBlank())
+                .collect(Collectors.groupingBy(r -> r.getName().trim()));
 
         final Map<Long, Set<String>> existingAssociations = allRepos.stream()
                 .collect(Collectors.toMap(
@@ -1183,39 +1186,56 @@ public class SnowService {
         final Set<Long> importedRepoIds = new HashSet<>();
 
         for (final SnowDataRequestDTO.PackageRepositoryDTO dto : packageRepositories) {
-            if (dto.sysId() == null || dto.name() == null) {
+            if (dto.sysId() == null || dto.sysId().isBlank()
+                    || dto.name() == null || dto.name().isBlank()
+                    || dto.sysClass() == null || dto.sysClass().isBlank()) {
                 continue;
             }
+            final String name = dto.name().trim();
+            final String sysId = dto.sysId().trim();
+            final String sysClass = dto.sysClass().trim();
 
             try {
-                Repository repo = repoBySysId.get(dto.sysId());
+                Repository repo = repoBySysId.get(sysId);
                 if (repo == null) {
-                    repo = repoByName.get(dto.name());
+                    final List<Repository> sameName = reposByName.getOrDefault(name, List.of());
+                    if (sameName.size() > 1) {
+                        // Cannot resolve the repository by name: the same name exists on more
+                        // than one row (e.g. several repository servers or a legacy duplicate).
+                        // The CI is not applied to any row; a stale Snow identity on those rows
+                        // is cleared by the cleanup below once the protection window has passed.
+                        log.error("Package repository '{}' (sys_id={}) is ambiguous: {} repositories share this name (ids={}). "
+                                        + "The ServiceNow import ignores it.",
+                                name, sysId, sameName.size(),
+                                sameName.stream().map(Repository::getId).toList());
+                        continue;
+                    }
+                    repo = sameName.isEmpty() ? null : sameName.getFirst();
                 }
 
                 if (repo != null) {
                     importedRepoIds.add(repo.getId());
                     final Instant lastDiscovered = parseSnowInstant(dto.lastDiscovered());
 
-                    if (!Objects.equals(repo.getSnowName(), dto.name()) ||
-                            !Objects.equals(repo.getSnowSysId(), dto.sysId()) ||
-                            !Objects.equals(repo.getSnowSysClass(), dto.sysClass()) ||
+                    if (!Objects.equals(repo.getSnowName(), name) ||
+                            !Objects.equals(repo.getSnowSysId(), sysId) ||
+                            !Objects.equals(repo.getSnowSysClass(), sysClass) ||
                             isTimeChanged(repo.getSnowLastDiscovered(), lastDiscovered)) {
 
                         repositoryRepository.updateSnowFields(
                                 repo.getId(),
-                                dto.name(),
-                                dto.sysId(),
-                                dto.sysClass(),
+                                name,
+                                sysId,
+                                sysClass,
                                 lastDiscovered
                         );
-                        log.debug("Updated Snow fields for Repository: {}", dto.name());
+                        log.debug("Updated Snow fields for Repository: {}", name);
                     }
 
                     updateRepoAppServiceAssociations(repo.getId(), dto.appServiceNumber(), existingAssociations.get(repo.getId()));
                 }
             } catch (Exception e) {
-                log.error("Failed to process package repository: sys_id={}, name={}", dto.sysId(), dto.name(), e);
+                log.error("Failed to process package repository: sys_id={}, name={}", sysId, name, e);
             }
         }
 

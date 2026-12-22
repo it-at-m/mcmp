@@ -95,9 +95,11 @@ public class ForemanImportService {
      * longer part of the import.
      * <p>
      * Repositories of the repository EAI ({@link RepositorySource#EAI}) are owned by the
-     * repository import and are neither re-classified nor deleted here. Repositories whose
-     * source is still {@link RepositorySource#UNKNOWN} are only classified, never deleted, so
-     * unclassified legacy data cannot be lost by a single Foreman run.
+     * repository import and are neither re-classified nor deleted here. A Foreman row next to
+     * an EAI row with the same name is a duplicate and is removed, so the EAI row remains the
+     * only row for that repository. Repositories whose source is still
+     * {@link RepositorySource#UNKNOWN} are only classified, never deleted, so unclassified
+     * legacy data cannot be lost by a single Foreman run.
      */
     private void syncRepositorySources(final List<HostDTO> hosts) {
         final Set<String> importedRepositoryNames = hosts.stream()
@@ -108,10 +110,16 @@ public class ForemanImportService {
                 .map(String::trim)
                 .collect(Collectors.toSet());
 
+        final List<Repository> allRepositories = repositoryRepository.findAll();
+        final Set<String> eaiRepositoryNames = allRepositories.stream()
+                .filter(repository -> repository.getSource() == RepositorySource.EAI)
+                .map(repository -> repository.getName() != null ? repository.getName().trim() : "")
+                .collect(Collectors.toSet());
+
         int updatedCount = 0;
         int deletedCount = 0;
 
-        for (final Repository repository : repositoryRepository.findAll()) {
+        for (final Repository repository : allRepositories) {
             // Repositories of the repository EAI are owned by the repository import.
             if (repository.getSource() == RepositorySource.EAI) {
                 continue;
@@ -120,7 +128,14 @@ public class ForemanImportService {
             final String repositoryName = repository.getName() != null ? repository.getName().trim() : "";
 
             if (importedRepositoryNames.contains(repositoryName)) {
-                if (repository.getSource() != RepositorySource.FOREMAN) {
+                if (eaiRepositoryNames.contains(repositoryName)) {
+                    // A Foreman row with the same name as an EAI row is a duplicate: the
+                    // repository is delivered by the repository EAI and must exist only once.
+                    deleteRepository(repository);
+                    deletedCount++;
+                    log.debug("Deleted duplicate Foreman repository {} that is also delivered by the repository EAI",
+                            repository.getName());
+                } else if (repository.getSource() != RepositorySource.FOREMAN) {
                     repositoryRepository.markRepositoryAsForeman(repository.getId());
                     updatedCount++;
                 }
@@ -220,10 +235,19 @@ public class ForemanImportService {
     }
 
     /**
-     * Pre-processes all hosts to ensure all repositories exist in the database.
-     * This is a performance optimization to avoid individual repository lookups per server.
+     * Pre-processes all hosts to ensure all repositories exist in the database and can be
+     * resolved uniquely by name.
+     * <ul>
+     *   <li>Names with exactly one repository row (EAI or Foreman) are mapped to that row.</li>
+     *   <li>Names without any row (e.g. internal OS repositories) get a new Foreman
+     *       row.</li>
+     *   <li>Names that exist on more than one repository server (multiple EAI rows) cannot be
+     *       resolved by name: they are ignored, all existing server assignments are removed and
+     *       an error is logged. Such names are not part of the returned map.</li>
+     * </ul>
      *
      * @param hosts the list of hosts to process
+     * @return map from repository name to uniquely resolved repository id
      */
     @Transactional
     public Map<String, Long> ensureAllRepositoriesExist(final List<HostDTO> hosts) {
@@ -233,14 +257,14 @@ public class ForemanImportService {
                 .filter(host -> host.repositories() != null)
                 .flatMap(host -> host.repositories().stream())
                 .filter(name -> name != null && !name.isBlank())
+                .map(String::trim)
                 .collect(Collectors.toSet());
 
-        final Map<String, Long> repositoryIdByName = repositoryRepository.findAllIdsByName().stream()
-                .collect(Collectors.toMap(
-                        RepositoryIdByName::getName,
-                        RepositoryIdByName::getId,
-                        (existing, replacement) -> existing
-                ));
+        final Map<String, List<Repository>> repositoriesByName = repositoryRepository.findAll().stream()
+                .filter(repository -> repository.getName() != null)
+                .collect(Collectors.groupingBy(repository -> repository.getName().trim()));
+
+        final Map<String, Long> repositoryIdByName = new HashMap<>();
 
         if (allRepoNames.isEmpty()) {
             log.debug("No repositories found in host data");
@@ -249,28 +273,87 @@ public class ForemanImportService {
 
         log.info("Found {} unique repositories across all hosts", allRepoNames.size());
 
-        final Set<String> missingRepoNames = allRepoNames.stream()
-                .filter(name -> !repositoryIdByName.containsKey(name))
-                .collect(Collectors.toSet());
+        final List<String> missingRepoNames = new ArrayList<>();
 
-        if (missingRepoNames.isEmpty()) {
-            log.debug("All repositories already exist in database");
-            return repositoryIdByName;
+        for (final String name : allRepoNames) {
+            final List<Repository> repositories = repositoriesByName.getOrDefault(name, List.of());
+            final List<Repository> eaiRepositories = repositories.stream()
+                    .filter(repository -> repository.getSource() == RepositorySource.EAI)
+                    .toList();
+            final List<Repository> foremanRepositories = repositories.stream()
+                    .filter(repository -> repository.getSource() != RepositorySource.EAI)
+                    .toList();
+
+            if (eaiRepositories.size() > 1) {
+                // Same repository name on more than one repository server: it cannot be
+                // resolved by name, so the Foreman import ignores it and removes existing
+                // server assignments.
+                final List<Long> repositoryIds = repositories.stream()
+                        .map(Repository::getId)
+                        .filter(Objects::nonNull)
+                        .toList();
+                if (!repositoryIds.isEmpty()) {
+                    repositoryRepository.deleteAssignmentsByRepositoryIds(repositoryIds);
+                }
+                final String repositoryServers = eaiRepositories.stream()
+                        .map(Repository::getRepositoryName)
+                        .filter(Objects::nonNull)
+                        .sorted()
+                        .collect(Collectors.joining(", "));
+                log.error("Repository '{}' is ambiguous: it exists on multiple repository servers ({}). "
+                                + "The Foreman import ignores it and removed existing server assignments.",
+                        name, repositoryServers);
+                continue;
+            }
+
+            if (eaiRepositories.size() == 1) {
+                // The EAI row is the single valid row for this name. A parallel Foreman row
+                // is a legacy duplicate and is removed by syncRepositorySources.
+                final Long repositoryId = eaiRepositories.get(0).getId();
+                if (repositoryId != null) {
+                    repositoryIdByName.put(name, repositoryId);
+                }
+                continue;
+            }
+
+            if (foremanRepositories.size() > 1) {
+                // Defensive: the partial unique index on (name) for Foreman rows prevents this.
+                final List<Long> repositoryIds = foremanRepositories.stream()
+                        .map(Repository::getId)
+                        .filter(Objects::nonNull)
+                        .toList();
+                if (!repositoryIds.isEmpty()) {
+                    repositoryRepository.deleteAssignmentsByRepositoryIds(repositoryIds);
+                }
+                log.error("Repository '{}' exists {} times without an EAI source. "
+                                + "The Foreman import ignores it and removed existing server assignments.",
+                        name, foremanRepositories.size());
+                continue;
+            }
+
+            if (foremanRepositories.size() == 1) {
+                final Long repositoryId = foremanRepositories.get(0).getId();
+                if (repositoryId != null) {
+                    repositoryIdByName.put(name, repositoryId);
+                }
+                continue;
+            }
+
+            missingRepoNames.add(name);
         }
 
-        log.info("Creating {} missing repositories if not already present", missingRepoNames.size());
-
-        for (final String name : missingRepoNames) {
-            repositoryRepository.insertIfNotExists(name);
+        if (!missingRepoNames.isEmpty()) {
+            log.info("Creating {} missing repositories as Foreman repositories", missingRepoNames.size());
+            for (final String name : missingRepoNames) {
+                repositoryRepository.insertIfNotExists(name);
+            }
+            repositoryRepository.flush();
+            for (final String name : missingRepoNames) {
+                repositoryRepository.findIdByName(name).ifPresent(id -> repositoryIdByName.put(name, id));
+            }
         }
 
-        repositoryRepository.flush();
-
-        repositoryRepository.findAllIdsByName().forEach(repository ->
-                repositoryIdByName.put(repository.getName(), repository.getId())
-        );
-
-        log.info("Repository cache prepared with {} repositories", repositoryIdByName.size());
+        log.info("Repository cache prepared with {} uniquely resolved repositories", repositoryIdByName.size());
         return repositoryIdByName;
     }
 
@@ -514,9 +597,9 @@ public class ForemanImportService {
 
     /**
      * Synchronizes server repositories incrementally.
-     * - Creates missing repositories in the database
-     * - Adds new repository assignments to the server
-     * - Removes assignments that no longer exist in Foreman
+     * - Removes assignments that are no longer listed by Foreman or that point to a repository
+     *   row which cannot be resolved uniquely by name
+     * - Adds assignments for uniquely resolved repositories
      */
     private void syncRepositories(
             final Server server,
@@ -530,91 +613,52 @@ public class ForemanImportService {
 
         // 1) Load existing assignments from database
         final List<Repository> currentRepos = repositoryRepository.findAllByServersId(server.getId());
-        final Set<String> currentRepoNames = currentRepos.stream()
-                .map(Repository::getName)
+
+        // 2) Normalize the repositories delivered by Foreman
+        final Set<String> targetRepoNames = repositoryNames == null
+                ? Set.of()
+                : repositoryNames.stream()
+                .filter(Objects::nonNull)
+                .map(String::trim)
+                .filter(name -> !name.isEmpty())
                 .collect(Collectors.toSet());
-
-        // 2) Handle case where no repositories exist in Foreman -> clear all assignments
-        if (repositoryNames == null || repositoryNames.isEmpty()) {
-            if (!currentRepos.isEmpty()) {
-                for (Repository repo : currentRepos) {
-                    repositoryRepository.deleteAssignment(repo.getId(), server.getId());
-                }
-                log.debug("Cleared all repository assignments for server {}", server.getName());
-            }
-            return;
-        }
-
-        final Set<String> targetRepoNames = new HashSet<>(repositoryNames);
-
-        // 3) Identify repos to add and remove
-        final Set<String> reposToAdd = targetRepoNames.stream()
-                .filter(name -> !currentRepoNames.contains(name))
-                .collect(Collectors.toSet());
-
-        final List<Repository> reposToRemove = currentRepos.stream()
-                .filter(repo -> !targetRepoNames.contains(repo.getName()))
-                .toList();
 
         boolean changed = false;
+        final Set<Long> assignedRepositoryIds = new HashSet<>();
 
-        // 4) Process removals via native query to avoid updating Repository entity
-        if (!reposToRemove.isEmpty()) {
-            for (Repository repo : reposToRemove) {
+        // 3) Remove obsolete assignments and assignments that cannot be resolved uniquely
+        //    (e.g. same name on multiple repository servers or a legacy duplicate row).
+        for (final Repository repo : currentRepos) {
+            final String repoName = repo.getName() != null ? repo.getName().trim() : "";
+            final Long resolvedRepositoryId = repositoryIdByName.get(repoName);
+            final boolean stillRequested = targetRepoNames.contains(repoName);
+            final boolean resolvesToThisRow = resolvedRepositoryId != null && resolvedRepositoryId.equals(repo.getId());
+
+            if (!stillRequested || !resolvesToThisRow) {
                 repositoryRepository.deleteAssignment(repo.getId(), server.getId());
+                changed = true;
+            } else {
+                assignedRepositoryIds.add(repo.getId());
             }
-            changed = true;
-            log.debug("Removed {} repository assignments from server {}", reposToRemove.size(), server.getName());
         }
 
-        // 5) Process additions
-        if (!reposToAdd.isEmpty()) {
-            for (String name : reposToAdd) {
-                final Long repositoryId = getOrCreateRepositoryId(name, repositoryIdByName);
-                if (!repositoryRepository.existsAssignment(repositoryId, server.getId())) {
-                    repositoryRepository.insertAssignment(repositoryId, server.getId());
-                    changed = true;
-                }
+        // 4) Add missing assignments for uniquely resolved repository names. Ambiguous names
+        //    are missing from the map (logged and cleaned up during pre-processing) and are
+        //    therefore ignored.
+        for (final String name : targetRepoNames) {
+            final Long repositoryId = repositoryIdByName.get(name);
+            if (repositoryId == null || assignedRepositoryIds.contains(repositoryId)) {
+                continue;
             }
-            log.debug("Added repository assignments to server {}", server.getName());
+            if (!repositoryRepository.existsAssignment(repositoryId, server.getId())) {
+                repositoryRepository.insertAssignment(repositoryId, server.getId());
+                changed = true;
+            }
         }
 
         if (changed) {
             log.debug("Successfully synchronized repositories for server {}", server.getName());
         }
-    }
-
-    /**
-     * Gets or creates a repository id using the Foreman import repository cache.
-     *
-     * <p>Lookup order:</p>
-     * <ol>
-     *   <li>Import-local repository id cache by name</li>
-     *   <li>Database lookup, in case another application instance created it meanwhile</li>
-     *   <li>Insert with ON CONFLICT DO NOTHING</li>
-     *   <li>Database reload and cache update</li>
-     * </ol>
-     */
-    private Long getOrCreateRepositoryId(final String name, final Map<String, Long> repositoryIdByName) {
-        final Long cachedRepositoryId = repositoryIdByName.get(name);
-        if (cachedRepositoryId != null) {
-            return cachedRepositoryId;
-        }
-
-        final Optional<Long> existingRepositoryId = repositoryRepository.findIdByName(name);
-        if (existingRepositoryId.isPresent()) {
-            final Long repositoryId = existingRepositoryId.get();
-            repositoryIdByName.put(name, repositoryId);
-            return repositoryId;
-        }
-
-        repositoryRepository.insertIfNotExists(name);
-
-        final Long repositoryId = repositoryRepository.findIdByName(name)
-                .orElseThrow(() -> new IllegalStateException("Repository could not be created or found: " + name));
-
-        repositoryIdByName.put(name, repositoryId);
-        return repositoryId;
     }
 
     /**

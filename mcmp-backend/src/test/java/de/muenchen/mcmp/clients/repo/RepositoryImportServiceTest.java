@@ -88,24 +88,102 @@ class RepositoryImportServiceTest {
     }
 
     @Test
-    void importData_createsSeparateEaiRepositoryForSameNamedForemanRepository() {
+    void importData_promotesOrphanedForemanRepositoryInsteadOfInsertingDuplicate() {
         final RepositoryRepository repositoryRepository = mock(RepositoryRepository.class);
         final RepositoryImportService service = new RepositoryImportService(repositoryRepository);
 
-        // A same-named repository that belongs to another source (FOREMAN) is no longer
-        // re-classified; instead a separate EAI row is created for this import source.
-        final Repository foremanRepo = repository("foreman-repo", "https://repo/foreman-repo/", RepositoryLockStatus.OPEN);
+        // The Foreman import created the row first (source FOREMAN, repository_name IS NULL).
+        final Repository foremanRepo = repository("repo-test", "https://foreman/repo-test/", RepositoryLockStatus.OPEN);
         foremanRepo.setId(1L);
         foremanRepo.setSource(RepositorySource.FOREMAN);
         when(repositoryRepository.findAll()).thenReturn(List.of(foremanRepo));
+        when(repositoryRepository.promoteOrphanedRepository(
+                "repo-test", "https://repo/repo-test/", "LOCKED", REPOSITORY_NAME)).thenReturn(1);
 
         service.importData(RepositoryDTO.builder().repositories(List.of(
-                new RepositoryDTO.RepositoryEntryDTO("foreman-repo", "https://repo/foreman-repo/", "OPEN")
+                new RepositoryDTO.RepositoryEntryDTO("repo-test", "https://repo/repo-test/", "LOCKED")
         )).repositoryName(REPOSITORY_NAME).build());
 
-        verify(repositoryRepository).upsertRepository("foreman-repo", "https://repo/foreman-repo/", "OPEN", REPOSITORY_NAME);
+        // The existing row is taken over (keeping its id and server assignments); no duplicate
+        // EAI row is inserted.
+        verify(repositoryRepository).promoteOrphanedRepository(
+                "repo-test", "https://repo/repo-test/", "LOCKED", REPOSITORY_NAME);
+        verify(repositoryRepository, never()).upsertRepository(anyString(), anyString(), anyString(), anyString());
+        verify(repositoryRepository, never()).lockRepository(anyLong());
         verify(repositoryRepository, never()).deleteRepositoryByIdAndSourceAndRepositoryName(anyLong(), anyString());
-        verify(repositoryRepository, never()).lockRepository(1L);
+    }
+
+    @Test
+    void importData_promotesOrphanedForemanRepositoryAndKeepsLockStatusWithoutStatus() {
+        final RepositoryRepository repositoryRepository = mock(RepositoryRepository.class);
+        final RepositoryImportService service = new RepositoryImportService(repositoryRepository);
+
+        final Repository foremanRepo = repository("repo-test", null, RepositoryLockStatus.SELF_ONLY);
+        foremanRepo.setId(2L);
+        foremanRepo.setSource(RepositorySource.FOREMAN);
+        when(repositoryRepository.findAll()).thenReturn(List.of(foremanRepo));
+        when(repositoryRepository.promoteOrphanedRepositoryKeepingLockStatus(
+                "repo-test", "https://repo/repo-test/", REPOSITORY_NAME)).thenReturn(1);
+
+        service.importData(RepositoryDTO.builder().repositories(List.of(
+                // e.g. mcmp-eai-snow-repo-discovery, which does not deliver a lock status
+                new RepositoryDTO.RepositoryEntryDTO("repo-test", "https://repo/repo-test/", null)
+        )).repositoryName(REPOSITORY_NAME).build());
+
+        verify(repositoryRepository).promoteOrphanedRepositoryKeepingLockStatus(
+                "repo-test", "https://repo/repo-test/", REPOSITORY_NAME);
+        verify(repositoryRepository, never()).promoteOrphanedRepository(
+                anyString(), anyString(), anyString(), anyString());
+        verify(repositoryRepository, never()).upsertRepository(anyString(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void importData_createsEaiRepositoryOnlyWhenNoRowCanBePromoted() {
+        final RepositoryRepository repositoryRepository = mock(RepositoryRepository.class);
+        final RepositoryImportService service = new RepositoryImportService(repositoryRepository);
+
+        // No existing row at all: promotion is attempted, finds nothing, and the row is
+        // created by the upsert fallback.
+        when(repositoryRepository.findAll()).thenReturn(List.of());
+        when(repositoryRepository.promoteOrphanedRepository(
+                "new-repo", "https://repo/new-repo/", "OPEN", REPOSITORY_NAME)).thenReturn(0);
+
+        service.importData(RepositoryDTO.builder().repositories(List.of(
+                new RepositoryDTO.RepositoryEntryDTO("new-repo", "https://repo/new-repo/", "OPEN")
+        )).repositoryName(REPOSITORY_NAME).build());
+
+        verify(repositoryRepository).promoteOrphanedRepository(
+                "new-repo", "https://repo/new-repo/", "OPEN", REPOSITORY_NAME);
+        verify(repositoryRepository).upsertRepository(
+                "new-repo", "https://repo/new-repo/", "OPEN", REPOSITORY_NAME);
+    }
+
+    @Test
+    void importData_allowsSameNamedRepositoryOnAnotherRepositoryServer() {
+        final RepositoryRepository repositoryRepository = mock(RepositoryRepository.class);
+        final RepositoryImportService service = new RepositoryImportService(repositoryRepository);
+
+        // Another repository server already delivered "repo-test". The import for this
+        // repository server must not touch that row, but must create its own row. The
+        // promotion is refused by the DB guard because an EAI row with that name exists.
+        final Repository otherServerRepo = repository("repo-test", "https://repo1/repo-test/", RepositoryLockStatus.OPEN);
+        otherServerRepo.setId(3L);
+        otherServerRepo.setSource(RepositorySource.EAI);
+        otherServerRepo.setRepositoryName("repo-eai-other");
+        when(repositoryRepository.findAll()).thenReturn(List.of(otherServerRepo));
+        when(repositoryRepository.promoteOrphanedRepository(
+                "repo-test", "https://repo2/repo-test/", "OPEN", REPOSITORY_NAME)).thenReturn(0);
+
+        service.importData(RepositoryDTO.builder().repositories(List.of(
+                new RepositoryDTO.RepositoryEntryDTO("repo-test", "https://repo2/repo-test/", "OPEN")
+        )).repositoryName(REPOSITORY_NAME).build());
+
+        verify(repositoryRepository).promoteOrphanedRepository(
+                "repo-test", "https://repo2/repo-test/", "OPEN", REPOSITORY_NAME);
+        verify(repositoryRepository).upsertRepository(
+                "repo-test", "https://repo2/repo-test/", "OPEN", REPOSITORY_NAME);
+        verify(repositoryRepository, never()).lockRepository(anyLong());
+        verify(repositoryRepository, never()).deleteRepositoryByIdAndSourceAndRepositoryName(anyLong(), anyString());
     }
 
     /**

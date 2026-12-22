@@ -64,11 +64,27 @@ public class RepositoryImportService {
             final Repository existing = reposByKey.get(keyFor(name, repositoryName));
             final RepositoryLockStatus lockStatus = toLockStatus(name, entry.status(), existing);
 
-            if (existing == null
-                    || existing.getLockStatus() != lockStatus
+            if (existing == null) {
+                // The Foreman import may have created the repository row before this EAI import
+                // delivered it. Take over that row instead of inserting a duplicate; the row
+                // keeps its id and therefore its server assignments. Imports without a status
+                // preserve the current lock status of the promoted row.
+                final int promoted = (entry.status() == null || entry.status().isBlank())
+                        ? repositoryRepository.promoteOrphanedRepositoryKeepingLockStatus(
+                        name, entry.url(), repositoryName)
+                        : repositoryRepository.promoteOrphanedRepository(
+                        name, entry.url(), lockStatus.name(), repositoryName);
+                if (promoted > 0) {
+                    updatedCount++;
+                    continue;
+                }
+
+                repositoryRepository.upsertRepository(name, entry.url(), lockStatus.name(), repositoryName);
+                createdCount++;
+            } else if (existing.getLockStatus() != lockStatus
                     || !Objects.equals(existing.getRepositoryUrl(), entry.url())) {
                 repositoryRepository.upsertRepository(name, entry.url(), lockStatus.name(), repositoryName);
-                if (existing == null) createdCount++; else updatedCount++;
+                updatedCount++;
             }
         }
 

@@ -111,34 +111,102 @@ public interface RepositoryRepository extends JpaRepository<Repository, Long> {
     @Modifying
     @Transactional
     @Query(value = """
-            INSERT INTO cmp.repository (name, repository_url, lock_status, source, repository_name, created_at, updated_at)
-            VALUES (:name, :url, :lockStatus, 'EAI', :repositoryName, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-            ON CONFLICT (name, repository_name) WHERE repository_name IS NOT NULL DO UPDATE
-            SET repository_url = EXCLUDED.repository_url,
-                lock_status = EXCLUDED.lock_status,
-                source = 'EAI',
-                updated_at = CURRENT_TIMESTAMP
-            """, nativeQuery = true)
+                INSERT INTO cmp.repository (name, repository_url, lock_status, source, repository_name, created_at, updated_at)
+                VALUES (:name, :url, :lockStatus, 'EAI', :repositoryName, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                ON CONFLICT (name, repository_name) WHERE repository_name IS NOT NULL DO UPDATE
+                SET repository_url = EXCLUDED.repository_url,
+                    lock_status = EXCLUDED.lock_status,
+                    source = 'EAI',
+                    updated_at = CURRENT_TIMESTAMP
+                """, nativeQuery = true)
     void upsertRepository(@Param("name") String name,
                           @Param("url") String url,
                           @Param("lockStatus") String lockStatus,
                           @Param("repositoryName") String repositoryName);
 
+    /**
+     * Promotes an existing repository row created by the Foreman import ({@code repository_name IS NULL})
+     * to a row of the given EAI repository source. The row keeps its id, so existing server
+     * assignments, favorites and AppService associations remain valid.
+     * <p>
+     * The update only applies if no EAI row with the same name exists yet. The first EAI import
+     * for a repository therefore takes over the Foreman-created row, while additional repository
+     * servers with the same repository name get their own rows afterwards.
+     *
+     * @return the number of updated rows (0 or 1)
+     */
     @Modifying
     @Transactional
     @Query(value = """
-            UPDATE cmp.repository
-            SET lock_status = 'LOCKED',
-                repository_url = NULL,
-                updated_at = CURRENT_TIMESTAMP
-            WHERE id = :id
-            """, nativeQuery = true)
+                UPDATE cmp.repository
+                SET repository_url = :url,
+                    lock_status = :lockStatus,
+                    source = 'EAI',
+                    repository_name = :repositoryName,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE name = :name
+                  AND repository_name IS NULL
+                  AND source <> 'EAI'
+                  AND NOT EXISTS (
+                      SELECT 1 FROM cmp.repository eai
+                      WHERE eai.name = :name AND eai.repository_name IS NOT NULL
+                  )
+                """, nativeQuery = true)
+    int promoteOrphanedRepository(@Param("name") String name,
+                                  @Param("url") String url,
+                                  @Param("lockStatus") String lockStatus,
+                                  @Param("repositoryName") String repositoryName);
+
+    /**
+     * Same as {@link #promoteOrphanedRepository(String, String, String, String)}, but keeps the
+     * current lock status of the promoted row. Used by EAI imports that do not deliver a status.
+     *
+     * @return the number of updated rows (0 or 1)
+     */
+    @Modifying
+    @Transactional
+    @Query(value = """
+                UPDATE cmp.repository
+                SET repository_url = :url,
+                    source = 'EAI',
+                    repository_name = :repositoryName,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE name = :name
+                  AND repository_name IS NULL
+                  AND source <> 'EAI'
+                  AND NOT EXISTS (
+                      SELECT 1 FROM cmp.repository eai
+                      WHERE eai.name = :name AND eai.repository_name IS NOT NULL
+                  )
+                """, nativeQuery = true)
+    int promoteOrphanedRepositoryKeepingLockStatus(@Param("name") String name,
+                                                   @Param("url") String url,
+                                                   @Param("repositoryName") String repositoryName);
+
+    @Modifying
+    @Transactional
+    @Query(value = """
+                UPDATE cmp.repository
+                SET lock_status = 'LOCKED',
+                    repository_url = NULL,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE id = :id
+                """, nativeQuery = true)
     void lockRepository(@Param("id") Long id);
 
     @Modifying
     @Transactional
     @Query(value = "DELETE FROM cmp.repository_assignment WHERE server_id = :serverId", nativeQuery = true)
     void deleteAssignmentsByServerId(@Param("serverId") Long serverId);
+
+    /**
+     * Removes all server assignments of the given repository rows. Used when a repository name
+     * cannot be resolved uniquely because it exists on multiple repository servers.
+     */
+    @Modifying
+    @Transactional
+    @Query(value = "DELETE FROM cmp.repository_assignment WHERE repository_id IN (:repositoryIds)", nativeQuery = true)
+    void deleteAssignmentsByRepositoryIds(@Param("repositoryIds") List<Long> repositoryIds);
 
     @Query(value = "SELECT EXISTS(SELECT 1 FROM cmp.repository_assignment WHERE server_id = :serverId)", nativeQuery = true)
     boolean existsAssignmentsByServerId(@Param("serverId") Long serverId);

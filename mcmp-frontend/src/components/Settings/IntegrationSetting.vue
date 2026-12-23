@@ -193,6 +193,9 @@ function addItem(title: string) {
       maxJobsPerMinute: 20,
       capacityGreedinessPct: 80,
       syntheticPerJobCapacity: 10,
+      mcmpAwxOrganizationId: undefined,
+      selfTestWorkflowTemplateId: undefined,
+      selfTestEnabled: false,
     } as unknown as AwxConfig;
   }
   if (title == "Backup Systeme") {

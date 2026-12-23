@@ -16,5 +16,8 @@ public record AwxConfigDTO(
         boolean enabled,
         @Min(1) @Max(1000) Integer maxJobsPerMinute,
         @Min(1) @Max(100) Integer capacityGreedinessPct,
-        @Min(1) @Max(100) Integer syntheticPerJobCapacity
+        @Min(1) @Max(100) Integer syntheticPerJobCapacity,
+        @Min(1) Integer mcmpAwxOrganizationId,
+        @Min(1) Integer selfTestWorkflowTemplateId,
+        boolean selfTestEnabled
 ) {}

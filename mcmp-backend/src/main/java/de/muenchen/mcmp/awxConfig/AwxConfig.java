@@ -62,4 +62,17 @@ public class AwxConfig extends AbstractEntity {
     @ColumnDefault("10")
     @Column(name = "synthetic_per_job_capacity", nullable = false)
     private Integer syntheticPerJobCapacity = 10;
+
+    @Min(1)
+    @Column(name = "mcmp_awx_organization_id")
+    private Integer mcmpAwxOrganizationId;
+
+    @Min(1)
+    @Column(name = "self_test_workflow_template_id")
+    private Integer selfTestWorkflowTemplateId;
+
+    @NotNull
+    @ColumnDefault("false")
+    @Column(name = "self_test_enabled", nullable = false)
+    private boolean selfTestEnabled;
 }

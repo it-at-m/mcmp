@@ -8,4 +8,7 @@ export interface AwxConfig extends BaseIntegrationConfig {
   maxJobsPerMinute?: number;
   capacityGreedinessPct?: number;
   syntheticPerJobCapacity?: number;
+  mcmpAwxOrganizationId?: number;
+  selfTestWorkflowTemplateId?: number;
+  selfTestEnabled: boolean;
 }

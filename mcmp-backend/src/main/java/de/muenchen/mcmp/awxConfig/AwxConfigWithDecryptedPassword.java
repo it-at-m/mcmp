@@ -18,4 +18,10 @@ public interface AwxConfigWithDecryptedPassword {
     Integer getCapacityGreedinessPct();
 
     Integer getSyntheticPerJobCapacity();
+
+    Integer getMcmpAwxOrganizationId();
+
+    Integer getSelfTestWorkflowTemplateId();
+
+    boolean getSelfTestEnabled();
 }

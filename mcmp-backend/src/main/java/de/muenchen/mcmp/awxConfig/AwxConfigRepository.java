@@ -19,6 +19,9 @@ public interface AwxConfigRepository extends JpaRepository<AwxConfig, Long> {
           max_jobs_per_minute,
           capacity_greediness_pct,
           synthetic_per_job_capacity,
+          mcmp_awx_organization_id,
+          self_test_workflow_template_id,
+          self_test_enabled,
           created_at,
           updated_at
         ) VALUES (
@@ -30,6 +33,9 @@ public interface AwxConfigRepository extends JpaRepository<AwxConfig, Long> {
           :maxJobsPerMinute,
           :capacityGreedinessPct,
           :syntheticPerJobCapacity,
+          CAST(:mcmpAwxOrganizationId AS integer),
+          CAST(:selfTestWorkflowTemplateId AS integer),
+          :selfTestEnabled,
           CURRENT_TIMESTAMP,
           CURRENT_TIMESTAMP
         )
@@ -43,13 +49,16 @@ public interface AwxConfigRepository extends JpaRepository<AwxConfig, Long> {
             @Param("enabled") boolean enabled,
             @Param("maxJobsPerMinute") int maxJobsPerMinute,
             @Param("capacityGreedinessPct") int capacityGreedinessPct,
-            @Param("syntheticPerJobCapacity") int syntheticPerJobCapacity
+            @Param("syntheticPerJobCapacity") int syntheticPerJobCapacity,
+            @Param("mcmpAwxOrganizationId") Integer mcmpAwxOrganizationId,
+            @Param("selfTestWorkflowTemplateId") Integer selfTestWorkflowTemplateId,
+            @Param("selfTestEnabled") boolean selfTestEnabled
     );
 
     @Modifying
     @Transactional
     @Query(value = """
-    UPDATE config_awx
+UPDATE config_awx
     SET api_password_encrypted = pgp_sym_encrypt(:password, :key),
         updated_at = CURRENT_TIMESTAMP
     WHERE id = :id
@@ -61,16 +70,20 @@ public interface AwxConfigRepository extends JpaRepository<AwxConfig, Long> {
     );
 
     @Query(value = """
-            SELECT id, api_description, api_username,
-                   pgp_sym_decrypt(api_password_encrypted, :key) AS api_password,
-                   api_endpoint,
-                   enabled,
-                   max_jobs_per_minute,
-                   capacity_greediness_pct,
-                   synthetic_per_job_capacity
-            FROM cmp.config_awx
-            WHERE id = :id
-            """, nativeQuery = true)
+                SELECT id, api_description, api_username,
+                       pgp_sym_decrypt(api_password_encrypted, :key) AS api_password,
+                       api_endpoint,
+                       enabled,
+                       max_jobs_per_minute,
+                       capacity_greediness_pct,
+                       synthetic_per_job_capacity,
+                       mcmp_awx_organization_id,
+                       self_test_workflow_template_id,
+                       self_test_enabled
+                FROM cmp.config_awx
+                WHERE id = :id
+                """, nativeQuery = true)
     AwxConfigWithDecryptedPassword findByIdDecrypted(@Param("id") Long id, @Param("key") String key);
 }
+
 

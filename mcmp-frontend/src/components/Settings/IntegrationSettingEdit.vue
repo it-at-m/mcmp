@@ -120,6 +120,38 @@
               ),
             ]"
           />
+
+          <strong>MCMP AWX Organization ID</strong>
+          <v-text-field
+            v-model.number="toEditCopy.mcmpAwxOrganizationId"
+            type="number"
+            min="1"
+            :rules="[
+              optionalIntegerMinRule(
+                1,
+                'Die ID muss eine ganze Zahl größer oder gleich 1 sein.'
+              ),
+            ]"
+          />
+
+          <strong>Self-Test Workflow Template ID</strong>
+          <v-text-field
+            v-model.number="toEditCopy.selfTestWorkflowTemplateId"
+            type="number"
+            min="1"
+            :rules="[
+              optionalIntegerMinRule(
+                1,
+                'Die ID muss eine ganze Zahl größer oder gleich 1 sein.'
+              ),
+            ]"
+          />
+
+          <strong>Self-Test aktiviert</strong>
+          <v-switch
+            v-model="toEditCopy.selfTestEnabled"
+            :color="toEditCopy.selfTestEnabled ? '_green' : '_red'"
+          />
         </template>
 
         <template v-if="toEditCopy?.type == 'cloud'">
@@ -278,6 +310,16 @@ function integerRangeRule(min: number, max: number, message: string) {
     return Number.isInteger(parsed) && parsed >= min && parsed <= max
       ? true
       : message;
+  };
+}
+
+function optionalIntegerMinRule(min: number, message: string) {
+  return (value: number | string | null | undefined): true | string => {
+    if (value === null || value === undefined || value === "") {
+      return true;
+    }
+    const parsed = Number(value);
+    return Number.isInteger(parsed) && parsed >= min ? true : message;
   };
 }
 

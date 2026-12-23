@@ -33,6 +33,9 @@ public class AwxConfigService {
                 .maxJobsPerMinute(awxConfig.getMaxJobsPerMinute())
                 .capacityGreedinessPct(awxConfig.getCapacityGreedinessPct())
                 .syntheticPerJobCapacity(awxConfig.getSyntheticPerJobCapacity())
+                .mcmpAwxOrganizationId(awxConfig.getMcmpAwxOrganizationId())
+                .selfTestWorkflowTemplateId(awxConfig.getSelfTestWorkflowTemplateId())
+                .selfTestEnabled(awxConfig.getSelfTestEnabled())
                 .build();
     }
 
@@ -48,7 +51,10 @@ public class AwxConfigService {
                 awxConfigDTO.enabled(),
                 awxConfigDTO.maxJobsPerMinute() != null ? awxConfigDTO.maxJobsPerMinute() : 20,
                 awxConfigDTO.capacityGreedinessPct() != null ? awxConfigDTO.capacityGreedinessPct() : 80,
-                awxConfigDTO.syntheticPerJobCapacity() != null ? awxConfigDTO.syntheticPerJobCapacity() : 10
+                awxConfigDTO.syntheticPerJobCapacity() != null ? awxConfigDTO.syntheticPerJobCapacity() : 10,
+                awxConfigDTO.mcmpAwxOrganizationId(),
+                awxConfigDTO.selfTestWorkflowTemplateId(),
+                awxConfigDTO.selfTestEnabled()
         );
     }
 

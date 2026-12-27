@@ -32,6 +32,10 @@ function mountDialog(selection = repos) {
   return shallowMount(RepoDeleteBtn, {
     props: { repositories: selection },
     global: {
+      provide: {
+        registerOpenDialog: vi.fn(),
+        unregisterOpenDialog: vi.fn(),
+      },
       stubs: {
         CommonDialog: dialogStub,
         CommonAlert: { template: "<div><slot /></div>" },

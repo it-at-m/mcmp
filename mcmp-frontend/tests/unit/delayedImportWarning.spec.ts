@@ -16,7 +16,14 @@ describe("Hinweis zum verzögerten MCMP-Import", () => {
   ])(
     "%s übergibt den Hinweis unabhängig vom Appservice",
     async (_, component) => {
-      const wrapper = shallowMount(component);
+      const wrapper = shallowMount(component, {
+        global: {
+          provide: {
+            registerOpenDialog: vi.fn(),
+            unregisterOpenDialog: vi.fn(),
+          },
+        },
+      });
       const dialog = wrapper.findComponent(CommonDialog);
 
       expect(dialog.props("showChangeWarning")).toBe(true);

@@ -1,4 +1,4 @@
-import { flushPromises, shallowMount } from "@vue/test-utils";
+import { flushPromises, RouterLinkStub, shallowMount } from "@vue/test-utils";
 import { createPinia } from "pinia";
 import { describe, expect, test, vi } from "vitest";
 import { createVuetify } from "vuetify";
@@ -71,7 +71,10 @@ describe("Oracle-Vollsicherung beim Serverstopp", () => {
     vi.spyOn(snapshotService, "getSnapshotsByServerId").mockResolvedValue([]);
     const wrapper = shallowMount(AppserviceDetailsServer, {
       props: { selectedAppservice: { id: 1, servers: allServers } as never },
-      global: { plugins: plugins(), stubs: { CommonCard: slotStub } },
+      global: {
+        plugins: plugins(),
+        stubs: { CommonCard: slotStub, RouterLink: RouterLinkStub },
+      },
     });
     await flushPromises();
     const table = wrapper.findComponent({ name: "v-data-table" });

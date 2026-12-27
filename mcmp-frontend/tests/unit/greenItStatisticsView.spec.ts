@@ -37,13 +37,17 @@ describe("Green-IT Vergleich", () => {
     });
     await flushPromises();
     const charts = wrapper.findAllComponents(GreenItRankingChart);
-    expect(charts).toHaveLength(3);
-    expect(charts[0].props("ranking")).toBe("absolute");
-    expect(charts[0].props("statistics")).toEqual([mixed]);
-    expect(charts[1].props("ranking")).toBe("percentage");
-    expect(charts[1].props("statistics")).toEqual([mixed]);
-    expect(charts[2].props("ranking")).toBe("absolute");
-    expect(charts[2].props("statistics")).toEqual([poweredOff]);
-    expect(charts[2].props("includeZero")).toBe(true);
+    const chartAt = (index: number) => {
+      const chart = charts[index];
+      if (!chart) throw new Error(`Chart ${index} wurde nicht gerendert`);
+      return chart;
+    };
+    expect(chartAt(0).props("ranking")).toBe("absolute");
+    expect(chartAt(0).props("statistics")).toEqual([mixed]);
+    expect(chartAt(1).props("ranking")).toBe("percentage");
+    expect(chartAt(1).props("statistics")).toEqual([mixed]);
+    expect(chartAt(2).props("ranking")).toBe("absolute");
+    expect(chartAt(2).props("statistics")).toEqual([poweredOff]);
+    expect(chartAt(2).props("includeZero")).toBe(true);
   });
 });

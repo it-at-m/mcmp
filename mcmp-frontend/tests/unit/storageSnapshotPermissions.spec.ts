@@ -1,4 +1,4 @@
-import { flushPromises, shallowMount } from "@vue/test-utils";
+import { flushPromises, RouterLinkStub, shallowMount } from "@vue/test-utils";
 import { createPinia } from "pinia";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { createVuetify } from "vuetify";
@@ -96,7 +96,7 @@ describe("Snapshot-Berechtigung", () => {
       props: { selectedAppservice: { id: 1, servers } as never },
       global: {
         plugins: [pinia, createVuetify()],
-        stubs: { CommonCard: cardStub },
+        stubs: { CommonCard: cardStub, RouterLink: RouterLinkStub },
       },
     });
     await flushPromises();

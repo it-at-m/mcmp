@@ -49,6 +49,14 @@ function monitorRadios(wrapper: ReturnType<typeof mount>) {
   return wrapper.findComponent(VRadioGroup);
 }
 
+function at<T>(list: readonly T[], index: number): T {
+  const item = list[index];
+  if (item === undefined) {
+    throw new Error(`Index ${index} existiert nicht (Länge ${list.length})`);
+  }
+  return item;
+}
+
 describe("LoadbalancerOrderServerPools.vue — protocol -> serverside_tls", () => {
   test("derives serverside_tls purely from the selected protocol, correcting a bad initial value", async () => {
     const { wrapper, ldblOrder } = mountServerPools();
@@ -131,17 +139,17 @@ describe("LoadbalancerOrderServerPools.vue — member selection & ports", () => 
 
     // increase srv1's port count 12 times, should clamp at 10
     for (let i = 0; i < 12; i++) {
-      await plusButtons[0].trigger("click");
+      await at(plusButtons, 0).trigger("click");
     }
-    expect(ldblOrder.server_pools[0].member[0].ports.length).toBe(10);
+    expect(at(at(ldblOrder.server_pools, 0).member, 0).ports).toHaveLength(10);
     // srv2 is untouched by srv1's increments
-    expect(ldblOrder.server_pools[0].member[1].ports.length).toBe(1);
+    expect(at(at(ldblOrder.server_pools, 0).member, 1).ports).toHaveLength(1);
 
     // decrease srv1's port count 20 times, should clamp at 1 (never removes the last port)
     for (let i = 0; i < 20; i++) {
-      await minusButtons[0].trigger("click");
+      await at(minusButtons, 0).trigger("click");
     }
-    expect(ldblOrder.server_pools[0].member[0].ports.length).toBe(1);
+    expect(at(at(ldblOrder.server_pools, 0).member, 0).ports).toHaveLength(1);
   });
 });
 

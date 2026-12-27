@@ -1,36 +1,37 @@
+import type { AppserviceGreenItStatistics } from "@/types/AppserviceGreenItStatistics";
+
 import { describe, expect, test } from "vitest";
 
 import { getGreenItRanking } from "@/util/greenItStatistics";
 
-const statistics = [
-  {
-    name: "Groß",
-    favorite: false,
-    onlyPoweredOff: false,
-    totalCpu: 100,
-    savedCpu: 20,
-    totalRamMb: 102400,
-    savedRamMb: 51200,
-  },
-  {
-    name: "Klein",
-    favorite: false,
-    onlyPoweredOff: false,
-    totalCpu: 10,
-    savedCpu: 5,
-    totalRamMb: 10240,
-    savedRamMb: 1024,
-  },
-  {
-    name: "Null",
-    favorite: false,
-    onlyPoweredOff: true,
-    totalCpu: 0,
-    savedCpu: 0,
-    totalRamMb: 0,
-    savedRamMb: 0,
-  },
-];
+const gross: AppserviceGreenItStatistics = {
+  name: "Groß",
+  favorite: false,
+  onlyPoweredOff: false,
+  totalCpu: 100,
+  savedCpu: 20,
+  totalRamMb: 102400,
+  savedRamMb: 51200,
+};
+const klein: AppserviceGreenItStatistics = {
+  name: "Klein",
+  favorite: false,
+  onlyPoweredOff: false,
+  totalCpu: 10,
+  savedCpu: 5,
+  totalRamMb: 10240,
+  savedRamMb: 1024,
+};
+const ohnePotenzial: AppserviceGreenItStatistics = {
+  name: "Null",
+  favorite: false,
+  onlyPoweredOff: true,
+  totalCpu: 0,
+  savedCpu: 0,
+  totalRamMb: 0,
+  savedRamMb: 0,
+};
+const statistics: AppserviceGreenItStatistics[] = [gross, klein, ohnePotenzial];
 
 describe("Green-IT Ranking", () => {
   test("sortiert Prozentwerte nach dem Anteil am jeweiligen Service", () => {
@@ -79,7 +80,7 @@ describe("Green-IT Ranking", () => {
 
   test("begrenzt die Anzahl und kann Services einschließlich Nullwerten anzeigen", () => {
     const many = Array.from({ length: 60 }, (_, index) => ({
-      ...statistics[0],
+      ...gross,
       name: `Service ${index}`,
     }));
     expect(getGreenItRanking(many, "cpu", "absolute")).toHaveLength(10);
@@ -97,10 +98,10 @@ describe("Green-IT Ranking", () => {
 
   test("zeigt Favoriten zusätzlich zu den Top-Plätzen ohne Duplikate und mit echtem Rang", () => {
     const services = [
-      { ...statistics[0], favorite: true },
-      { ...statistics[1] },
+      { ...gross, favorite: true },
+      { ...klein },
       {
-        ...statistics[2],
+        ...ohnePotenzial,
         name: "Favorit ohne Potenzial",
         favorite: true,
         totalCpu: 4,
@@ -115,7 +116,7 @@ describe("Green-IT Ranking", () => {
 
   test("zeigt den echten Rang eines Favoriten außerhalb der Topliste", () => {
     const services = Array.from({ length: 12 }, (_, index) => ({
-      ...statistics[0],
+      ...gross,
       name: `Service ${index}`,
       savedCpu: 12 - index,
       favorite: index === 11,
@@ -128,11 +129,11 @@ describe("Green-IT Ranking", () => {
       favorite: true,
       rank: 12,
     });
-    expect(ranking[1].rank).toBe(1);
+    expect(ranking[1]?.rank).toBe(1);
   });
 
   test("zeigt bei fehlenden Gesamtressourcen für Favoriten keinen Prozentwert", () => {
-    const favorite = { ...statistics[2], favorite: true };
+    const favorite = { ...ohnePotenzial, favorite: true };
     expect(getGreenItRanking([favorite], "cpu", "percentage")).toEqual([
       { name: "Null", value: null, favorite: true, rank: null },
     ]);

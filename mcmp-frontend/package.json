@@ -5,15 +5,15 @@
   "private": true,
   "engines": {
     "node": ">=24.11 <25",
-    "npm": ">=11.6 <12"
+    "npm": ">=11.20 <12"
   },
   "scripts": {
     "dev": "vite",
     "test": "vitest run",
     "build": "vue-tsc --build --noCheck && vite build && npm run post-build",
     "post-build": "cyclonedx-npm --omit dev --omit optional --output-reproducible -o dist/application.cdx.json",
-    "lint": "prettier . --check --cache && eslint . --cache --concurrency auto && vue-tsc --build --noEmit",
-    "fix": "prettier . --write --cache && eslint . --fix --cache --concurrency auto",
+    "lint": "prettier . --check --cache && eslint . --cache --concurrency off && vue-tsc --build --noEmit",
+    "fix": "prettier . --write --cache && eslint . --fix --cache --concurrency off",
     "fix prettier": "prettier . --write --cache",
     "build:war": "npm run build && node build-war.js",
     "security:check": "npm audit && dependency-check --project mcmp-frontend --scan ./node_modules --out ./reports --enableExperimental false",
@@ -21,25 +21,25 @@
   },
   "dependencies": {
     "@fontsource/roboto": "5.3.0",
-    "@vueuse/core": "14.4.0",
+    "@vueuse/core": "15.1.0",
     "echarts": "^6.0.0",
     "pinia": "4.1.0",
-    "vue": "3.5.45",
-    "vue-echarts": "^8.3.2",
-    "vue-i18n": "11.4.20",
-    "vue-router": "5.5.1",
-    "vuetify": "3.13.5"
+    "vue": "3.5.46",
+    "vue-echarts": "^8.4.0",
+    "vue-i18n": "11.4.26",
+    "vue-router": "5.5.3",
+    "vuetify": "3.13.8"
   },
   "devDependencies": {
     "archiver": "^8.0.0",
-    "@cyclonedx/cyclonedx-npm": "6.0.1",
+    "@cyclonedx/cyclonedx-npm": "7.0.1",
     "@eslint/js": "10.0.1",
     "@intlify/eslint-plugin-vue-i18n": "4.5.1",
-    "@intlify/unplugin-vue-i18n": "^11.2.7",
+    "@intlify/unplugin-vue-i18n": "^11.2.8",
     "@mdi/js": "7.4.47",
     "@muenchen/prettier-codeformat": "1.0.2",
     "@tsconfig/node-lts": "24.0.1",
-    "@types/node": "24.11.2",
+    "@types/node": "24.19.5",
     "@vitejs/plugin-vue": "6.0.11",
     "@vue/eslint-config-prettier": "10.2.0",
     "@vue/eslint-config-typescript": "14.9.0",
@@ -47,17 +47,21 @@
     "@vue/tsconfig": "0.9.1",
     "eslint": "10.15.0",
     "eslint-plugin-vue": "10.12.1",
-    "jsdom": "29.1.1",
+    "jsdom": "31.0.1",
     "prettier": "3.10.1",
-    "typescript": "5.9.3",
-    "vite": "^8.3.0",
+    "typescript": "6.0.3",
+    "vite": "^8.4.0",
     "vite-plugin-vuetify": "2.1.3",
-    "vitest": "4.1.12",
+    "vitest": "5.1.2",
     "vue-tsc": "3.3.14"
   },
   "overrides": {
-    "glob": "^14.0.6",
-    "minimatch": "^11.0.8"
+    "glob": "^14.0.9",
+    "minimatch": "^11.0.28",
+    "parse5": "^8.1.1"
   },
-  "allowScripts": {}
+  "allowScripts": {
+    "esbuild": true,
+    "fsevents": true
+  }
 }

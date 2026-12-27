@@ -216,6 +216,13 @@
               ),
             ]"
           />
+
+          <strong>Default-Konfiguration</strong>
+          <v-switch
+            v-model="toEditCopy.isDefault"
+            :color="toEditCopy.isDefault ? '_green' : '_red'"
+            persistent-hint
+          />
         </template>
 
         <template v-if="toEditCopy?.type == 'cloud'">

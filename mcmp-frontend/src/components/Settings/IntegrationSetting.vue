@@ -11,11 +11,7 @@
       />
     </template>
     <v-data-table
-      :headers="
-        title == 'Infoblox' || title == 'Clouds'
-          ? specialHeaders[title]
-          : headers
-      "
+      :headers="isSpecialTitle(title) ? specialHeaders[title] : headers"
       :items="configsLocal"
       :items-per-page="-1"
       hide-default-footer
@@ -27,6 +23,16 @@
           dark
         >
           {{ item.enabled ? "Aktiv" : "Inaktiv" }}
+        </v-chip>
+      </template>
+
+      <template #[`item.isDefault`]="{ item }">
+        <v-chip
+          v-if="isDefaultConfig(item)"
+          color="_green"
+          dark
+        >
+          Default
         </v-chip>
       </template>
 
@@ -114,6 +120,12 @@ const headers = [
 ] as const;
 
 const specialHeaders = {
+  ServiceNow: [
+    { title: "Beschreibung", key: "apiDescription" },
+    { title: "Default", key: "isDefault", align: "center" },
+    { title: "Status", key: "enabled", align: "center" },
+    { title: "Bearbeiten/Löschen", key: "edit", sortable: false, align: "end" },
+  ],
   Infoblox: [
     { title: "Beschreibung", key: "apiDescription" },
     { title: "Bearbeiten/Löschen", key: "edit", sortable: false, align: "end" },
@@ -125,6 +137,12 @@ const specialHeaders = {
     { title: "Bearbeiten/Löschen", key: "edit", sortable: false, align: "end" },
   ],
 } as const;
+
+type SpecialTitle = keyof typeof specialHeaders;
+
+function isSpecialTitle(title: string): title is SpecialTitle {
+  return title in specialHeaders;
+}
 
 const editDialog = ref(false);
 const deleteDialog = ref(false);
@@ -141,6 +159,10 @@ watch(
 
 function hasEnabled(item: Config) {
   return "enabled" in item;
+}
+
+function isDefaultConfig(item: Config): boolean {
+  return "isDefault" in item && item.isDefault === true;
 }
 
 function editItem(item: Config) {
@@ -169,6 +191,7 @@ function addItem(title: string) {
       proxy: "",
       useProxy: false,
       maxJobsPerMinute: 20,
+      isDefault: false,
     } as unknown as SnowConfig;
   }
   if (title == "Infoblox") {

@@ -9,4 +9,5 @@ export interface SnowConfig extends BaseIntegrationConfig {
   apiClientId: string;
   apiClientSecret?: string;
   maxJobsPerMinute?: number;
+  isDefault?: boolean;
 }

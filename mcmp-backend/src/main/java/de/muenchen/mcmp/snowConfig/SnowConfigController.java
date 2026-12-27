@@ -21,6 +21,13 @@ public class SnowConfigController {
         return snowConfigService.getSnowConfigs();
     }
 
+    // read-only list for the action form; the mapper never exposes the secret
+    @PreAuthorize("hasRole('ROLE_ADMIN')")
+    @GetMapping("/enabled")
+    public List<SnowConfigDTO> getEnabledSnowConfigs() {
+        return snowConfigService.getEnabledSnowConfigs();
+    }
+
     @PreAuthorize("hasRole('ROLE_ADMIN')")
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)

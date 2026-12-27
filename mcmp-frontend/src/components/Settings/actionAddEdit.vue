@@ -17,7 +17,10 @@
       >
       </v-btn>
     </template>
-    <v-form ref="form">
+    <v-form
+      ref="form"
+      class="compact-form"
+    >
       <v-row v-if="props.copy">
         <v-col cols="12">
           <v-select
@@ -49,7 +52,10 @@
       >
         <v-row>
           <v-col cols="12">
-            <v-toolbar color="backgroundLight">
+            <v-toolbar
+              color="backgroundLight"
+              density="compact"
+            >
               <v-toolbar-title>Allgemeines</v-toolbar-title>
             </v-toolbar>
           </v-col>
@@ -220,15 +226,324 @@
             />
           </v-col>
         </v-row>
+
+        <!-- ServiceNow -->
+        <v-divider class="my-2" />
         <v-row>
           <v-col cols="12">
-            <v-toolbar color="backgroundLight">
+            <v-toolbar
+              color="backgroundLight"
+              density="compact"
+            >
+              <v-toolbar-title>ServiceNow</v-toolbar-title>
+            </v-toolbar>
+          </v-col>
+        </v-row>
+        <v-row>
+          <v-col cols="6">
+            <v-select
+              v-model="actionTmp.snowConfig"
+              label="ServiceNow Instanz"
+              :items="snowConfigs"
+              item-title="apiDescription"
+              :item-value="(item) => item"
+              :rules="[rules.notEmptySelectRule('Pflichtfeld')]"
+              :menu-props="{ persistent: true, closeOnContentClick: true }"
+            />
+          </v-col>
+          <v-col
+            cols="6"
+            class="d-flex align-center"
+          >
+            <v-switch
+              v-if="testing"
+              v-model="actionTmp.createIncidents"
+              color="_red"
+              label="Incidents bei Fehlern erstellen"
+              hide-details
+              class="ml-4"
+            />
+          </v-col>
+        </v-row>
+        <v-row v-if="snowConfigs.length === 0">
+          <v-col cols="12">
+            <v-alert
+              type="warning"
+              variant="tonal"
+              density="compact"
+            >
+              Es ist keine ServiceNow-Konfiguration vorhanden. Bitte legen Sie
+              zuerst eine ServiceNow-Konfiguration unter Integrationen an, bevor
+              Sie eine Aktion speichern können.
+            </v-alert>
+          </v-col>
+        </v-row>
+
+        <!-- ServiceNow Change-Ticket -->
+        <v-row
+          v-if="actionTmp.snowConfig"
+          class="ml-6"
+        >
+          <v-col cols="12">
+            <v-toolbar
+              color="backgroundLight"
+              density="compact"
+            >
+              <v-toolbar-title>
+                <v-switch
+                  v-model="actionTmp.changeRequired"
+                  color="_blue"
+                  hide-details
+                >
+                  <template #label>
+                    <span class="v-toolbar-title"
+                      >Change-Ticket in ServiceNow erforderlich</span
+                    >
+                  </template>
+                </v-switch>
+              </v-toolbar-title>
+            </v-toolbar>
+          </v-col>
+        </v-row>
+        <v-row
+          v-if="actionTmp.changeRequired"
+          class="ml-6"
+        >
+          <v-col cols="6">
+            <v-select
+              v-model="actionTmp.changeType"
+              label="Change Typ"
+              :items="[
+                { title: 'Normaler Change', value: 'normal' },
+                { title: 'Standard Change', value: 'standard' },
+              ]"
+              :rules="[
+                rules.notEmptyRule('Bitte wählen Sie einen Change-Typ aus!'),
+              ]"
+              :menu-props="{ persistent: true, closeOnContentClick: true }"
+            />
+          </v-col>
+          <v-col
+            v-if="actionTmp.changeType === 'normal'"
+            key="change-action-field"
+            cols="6"
+          >
+            <v-combobox
+              v-model="actionTmp.changeAction"
+              label="Change Action"
+              :items="[
+                'other',
+                'decommissioning',
+                'windows_disk_upgrade',
+                'linux_disk_upgrade',
+                'vm_resource_upgrade',
+                'packetshop_repo_create',
+                'packetshop_repo_attach',
+              ]"
+              maxlength="64"
+              :rules="[
+                (v) => !!v || 'Change Action ist ein Pflichtfeld.',
+                rules.maxLengthRule(64, 'Maximal 64 Zeichen sind erlaubt.'),
+              ]"
+            />
+          </v-col>
+          <v-col
+            v-if="actionTmp.changeType === 'standard'"
+            key="change-template-field"
+            cols="6"
+          >
+            <v-text-field
+              v-model="actionTmp.changeTemplate"
+              label="Change Template (ServiceNow SysID)"
+              maxlength="64"
+              :rules="[
+                (v) => !!v || 'Change Template ist ein Pflichtfeld.',
+                rules.maxLengthRule(64, 'Maximal 64 Zeichen sind erlaubt.'),
+              ]"
+            />
+          </v-col>
+        </v-row>
+        <v-row
+          v-if="actionTmp.changeRequired && actionTmp.changeType === 'normal'"
+          class="ml-6 mt-n2"
+        >
+          <v-col
+            cols="12"
+            class="py-1"
+          >
+            <v-textarea
+              v-model="actionTmp.changeJustification"
+              variant="outlined"
+              label="Begründung"
+              required
+              maxlength="16384"
+              :rules="[
+                (v) =>
+                  actionTmp.changeRequired && actionTmp.changeType === 'normal'
+                    ? !!v || 'Begründung ist ein Pflichtfeld.'
+                    : true,
+                rules.maxLengthRule(
+                  16384,
+                  'Maximal 16384 Zeichen sind erlaubt.'
+                ),
+              ]"
+              rows="2"
+              auto-grow
+            />
+          </v-col>
+        </v-row>
+        <v-row
+          v-if="actionTmp.changeRequired && actionTmp.changeType === 'normal'"
+          class="ml-6 mt-n2"
+        >
+          <v-col
+            cols="12"
+            class="py-1"
+          >
+            <v-textarea
+              v-model="actionTmp.changeImplementationPlan"
+              variant="outlined"
+              label="Rolloutplan"
+              required
+              maxlength="16384"
+              :rules="[
+                (v) =>
+                  actionTmp.changeRequired && actionTmp.changeType === 'normal'
+                    ? !!v || 'Rolloutplan ist ein Pflichtfeld.'
+                    : true,
+                rules.maxLengthRule(
+                  16384,
+                  'Maximal 16384 Zeichen sind erlaubt.'
+                ),
+              ]"
+              rows="2"
+              auto-grow
+            />
+          </v-col>
+        </v-row>
+        <v-row
+          v-if="actionTmp.changeRequired && actionTmp.changeType === 'normal'"
+          class="ml-6 mt-n2"
+        >
+          <v-col
+            cols="12"
+            class="py-1"
+          >
+            <v-textarea
+              v-model="actionTmp.changeRiskImpactAnalysis"
+              variant="outlined"
+              label="Risiko- und Auswirkungsanalyse"
+              required
+              maxlength="16384"
+              :rules="[
+                (v) =>
+                  actionTmp.changeRequired && actionTmp.changeType === 'normal'
+                    ? !!v ||
+                      'Risiko- und Auswirkungsanalyse ist ein Pflichtfeld.'
+                    : true,
+                rules.maxLengthRule(
+                  16384,
+                  'Maximal 16384 Zeichen sind erlaubt.'
+                ),
+              ]"
+              rows="2"
+              auto-grow
+            />
+          </v-col>
+        </v-row>
+        <v-row
+          v-if="actionTmp.changeRequired && actionTmp.changeType === 'normal'"
+          class="ml-6 mt-n2"
+        >
+          <v-col
+            cols="12"
+            class="py-1"
+          >
+            <v-textarea
+              v-model="actionTmp.changeBackoutPlan"
+              variant="outlined"
+              label="Rollbackplan"
+              required
+              maxlength="16384"
+              :rules="[
+                (v) =>
+                  actionTmp.changeRequired && actionTmp.changeType === 'normal'
+                    ? !!v || 'Rollbackplan ist ein Pflichtfeld.'
+                    : true,
+                rules.maxLengthRule(
+                  16384,
+                  'Maximal 16384 Zeichen sind erlaubt.'
+                ),
+              ]"
+              rows="2"
+              auto-grow
+            />
+          </v-col>
+        </v-row>
+        <v-row
+          v-if="actionTmp.snowConfig"
+          class="ml-6"
+        >
+          <v-col cols="12">
+            <v-toolbar
+              color="backgroundLight"
+              density="compact"
+            >
+              <v-toolbar-title>
+                <v-switch
+                  :model-value="taggingEnabled"
+                  color="_blue"
+                  hide-details
+                  @update:model-value="onTaggingEnabledChange"
+                >
+                  <template #label>
+                    <span class="v-toolbar-title"
+                      >CI in ServiceNow erstellen und einen Anwendungsservice in
+                      ServiceNow zuordnen</span
+                    >
+                  </template>
+                </v-switch>
+              </v-toolbar-title>
+            </v-toolbar>
+          </v-col>
+        </v-row>
+        <v-row
+          v-if="actionTmp.snowConfig && taggingEnabled"
+          class="ml-6"
+        >
+          <v-col cols="6">
+            <v-select
+              v-model="actionTmp.taggingAction"
+              :items="taggingActionOptions"
+              item-title="text"
+              item-value="key"
+              label="CI-Typ"
+              clearable
+              placeholder="Bitte eine CI-Typ auswählen"
+              hint="Definiert den CI-Typ mit den das CI in ServiceNow erstellt und danach einen Anwendungsservice zugeordnet wird."
+              persistent-hint
+              :rules="[
+                rules.notEmptySelectRule('Tagging Aktion ist ein Pflichtfeld.'),
+              ]"
+              :menu-props="{ persistent: true, closeOnContentClick: true }"
+            />
+          </v-col>
+        </v-row>
+
+        <!-- AWX Job -->
+        <v-divider class="my-2" />
+        <v-row>
+          <v-col cols="12">
+            <v-toolbar
+              color="backgroundLight"
+              density="compact"
+            >
               <v-toolbar-title>
                 <v-switch
                   v-model="actionTmp.awxJobEnabled"
                   color="_blue"
                   label="AWX Job ausführen"
-                  class="mt-5"
+                  hide-details
                 >
                   <template #label>
                     <span class="v-toolbar-title">AWX Job</span>
@@ -514,299 +829,6 @@
             </v-text-field>
           </v-col>
         </v-row>
-        <v-divider class="my-4" />
-
-        <!-- ServiceNow -->
-        <v-row>
-          <v-col cols="12">
-            <v-toolbar color="backgroundLight">
-              <v-toolbar-title>
-                <v-switch
-                  color="_blue"
-                  :model-value="!!actionTmp.snowConfig"
-                  class="mt-5"
-                  @update:model-value="onSnowEnabledChange"
-                >
-                  <template #label>
-                    <span class="v-toolbar-title">ServiceNow</span>
-                  </template>
-                </v-switch>
-              </v-toolbar-title>
-            </v-toolbar>
-          </v-col>
-        </v-row>
-        <v-row v-if="actionTmp.snowConfig">
-          <v-col cols="6">
-            <v-select
-              v-model="actionTmp.snowConfig"
-              label="ServiceNow Config"
-              :items="snowConfigs"
-              item-title="apiDescription"
-              :item-value="(item) => item"
-              :rules="
-                actionTmp.changeRequired
-                  ? [rules.notEmptySelectRule('Pflichtfeld')]
-                  : []
-              "
-              clearable
-              :menu-props="{ persistent: true, closeOnContentClick: true }"
-            />
-          </v-col>
-          <v-col cols="6">
-            <v-switch
-              v-if="testing"
-              v-model="actionTmp.createIncidents"
-              color="_red"
-              label="Incidents bei Fehlern erstellen"
-              class="mt-5 ml-4"
-            />
-          </v-col>
-        </v-row>
-
-        <!-- ServiceNow Change-Ticket -->
-        <v-row
-          v-if="actionTmp.snowConfig"
-          class="ml-6"
-        >
-          <v-col cols="12">
-            <v-toolbar color="backgroundLight">
-              <v-toolbar-title>
-                <v-switch
-                  v-model="actionTmp.changeRequired"
-                  color="_blue"
-                  class="mt-5"
-                >
-                  <template #label>
-                    <span class="v-toolbar-title"
-                      >Change-Ticket in ServiceNow erforderlich</span
-                    >
-                  </template>
-                </v-switch>
-              </v-toolbar-title>
-            </v-toolbar>
-          </v-col>
-        </v-row>
-        <v-row
-          v-if="actionTmp.changeRequired"
-          class="ml-6"
-        >
-          <v-col cols="6">
-            <v-select
-              v-model="actionTmp.changeType"
-              label="Change Typ"
-              :items="[
-                { title: 'Normaler Change', value: 'normal' },
-                { title: 'Standard Change', value: 'standard' },
-              ]"
-              :rules="[
-                rules.notEmptyRule('Bitte wählen Sie einen Change-Typ aus!'),
-              ]"
-              :menu-props="{ persistent: true, closeOnContentClick: true }"
-            />
-          </v-col>
-          <v-col
-            v-if="actionTmp.changeType === 'normal'"
-            key="change-action-field"
-            cols="6"
-          >
-            <v-combobox
-              v-model="actionTmp.changeAction"
-              label="Change Action"
-              :items="[
-                'other',
-                'decommissioning',
-                'windows_disk_upgrade',
-                'linux_disk_upgrade',
-                'vm_resource_upgrade',
-                'packetshop_repo_create',
-                'packetshop_repo_attach',
-              ]"
-              maxlength="64"
-              :rules="[
-                (v) => !!v || 'Change Action ist ein Pflichtfeld.',
-                rules.maxLengthRule(64, 'Maximal 64 Zeichen sind erlaubt.'),
-              ]"
-            />
-          </v-col>
-          <v-col
-            v-if="actionTmp.changeType === 'standard'"
-            key="change-template-field"
-            cols="6"
-          >
-            <v-text-field
-              v-model="actionTmp.changeTemplate"
-              label="Change Template (ServiceNow SysID)"
-              maxlength="64"
-              :rules="[
-                (v) => !!v || 'Change Template ist ein Pflichtfeld.',
-                rules.maxLengthRule(64, 'Maximal 64 Zeichen sind erlaubt.'),
-              ]"
-            />
-          </v-col>
-        </v-row>
-        <v-row
-          v-if="actionTmp.changeRequired && actionTmp.changeType === 'normal'"
-          class="ml-6 mt-n2"
-        >
-          <v-col
-            cols="12"
-            class="py-1"
-          >
-            <v-textarea
-              v-model="actionTmp.changeJustification"
-              variant="outlined"
-              label="Begründung"
-              required
-              maxlength="16384"
-              :rules="[
-                (v) =>
-                  actionTmp.changeRequired && actionTmp.changeType === 'normal'
-                    ? !!v || 'Begründung ist ein Pflichtfeld.'
-                    : true,
-                rules.maxLengthRule(
-                  16384,
-                  'Maximal 16384 Zeichen sind erlaubt.'
-                ),
-              ]"
-              rows="2"
-              auto-grow
-            />
-          </v-col>
-        </v-row>
-        <v-row
-          v-if="actionTmp.changeRequired && actionTmp.changeType === 'normal'"
-          class="ml-6 mt-n2"
-        >
-          <v-col
-            cols="12"
-            class="py-1"
-          >
-            <v-textarea
-              v-model="actionTmp.changeImplementationPlan"
-              variant="outlined"
-              label="Rolloutplan"
-              required
-              maxlength="16384"
-              :rules="[
-                (v) =>
-                  actionTmp.changeRequired && actionTmp.changeType === 'normal'
-                    ? !!v || 'Rolloutplan ist ein Pflichtfeld.'
-                    : true,
-                rules.maxLengthRule(
-                  16384,
-                  'Maximal 16384 Zeichen sind erlaubt.'
-                ),
-              ]"
-              rows="2"
-              auto-grow
-            />
-          </v-col>
-        </v-row>
-        <v-row
-          v-if="actionTmp.changeRequired && actionTmp.changeType === 'normal'"
-          class="ml-6 mt-n2"
-        >
-          <v-col
-            cols="12"
-            class="py-1"
-          >
-            <v-textarea
-              v-model="actionTmp.changeRiskImpactAnalysis"
-              variant="outlined"
-              label="Risiko- und Auswirkungsanalyse"
-              required
-              maxlength="16384"
-              :rules="[
-                (v) =>
-                  actionTmp.changeRequired && actionTmp.changeType === 'normal'
-                    ? !!v ||
-                      'Risiko- und Auswirkungsanalyse ist ein Pflichtfeld.'
-                    : true,
-                rules.maxLengthRule(
-                  16384,
-                  'Maximal 16384 Zeichen sind erlaubt.'
-                ),
-              ]"
-              rows="2"
-              auto-grow
-            />
-          </v-col>
-        </v-row>
-        <v-row
-          v-if="actionTmp.changeRequired && actionTmp.changeType === 'normal'"
-          class="ml-6 mt-n2"
-        >
-          <v-col
-            cols="12"
-            class="py-1"
-          >
-            <v-textarea
-              v-model="actionTmp.changeBackoutPlan"
-              variant="outlined"
-              label="Rollbackplan"
-              required
-              maxlength="16384"
-              :rules="[
-                (v) =>
-                  actionTmp.changeRequired && actionTmp.changeType === 'normal'
-                    ? !!v || 'Rollbackplan ist ein Pflichtfeld.'
-                    : true,
-                rules.maxLengthRule(
-                  16384,
-                  'Maximal 16384 Zeichen sind erlaubt.'
-                ),
-              ]"
-              rows="2"
-              auto-grow
-            />
-          </v-col>
-        </v-row>
-        <v-row
-          v-if="actionTmp.snowConfig"
-          class="ml-6"
-        >
-          <v-col cols="12">
-            <v-toolbar color="backgroundLight">
-              <v-toolbar-title>
-                <v-switch
-                  :model-value="taggingEnabled"
-                  color="_blue"
-                  class="mt-5"
-                  @update:model-value="onTaggingEnabledChange"
-                >
-                  <template #label>
-                    <span class="v-toolbar-title"
-                      >CI in ServiceNow erstellen und einen Anwendungsservice in
-                      ServiceNow zuordnen</span
-                    >
-                  </template>
-                </v-switch>
-              </v-toolbar-title>
-            </v-toolbar>
-          </v-col>
-        </v-row>
-        <v-row
-          v-if="actionTmp.snowConfig && taggingEnabled"
-          class="ml-6"
-        >
-          <v-col cols="6">
-            <v-select
-              v-model="actionTmp.taggingAction"
-              :items="taggingActionOptions"
-              item-title="text"
-              item-value="key"
-              label="CI-Typ"
-              clearable
-              placeholder="Bitte eine CI-Typ auswählen"
-              hint="Definiert den CI-Typ mit den das CI in ServiceNow erstellt und danach einen Anwendungsservice zugeordnet wird."
-              persistent-hint
-              :rules="[
-                rules.notEmptySelectRule('Tagging Aktion ist ein Pflichtfeld.'),
-              ]"
-              :menu-props="{ persistent: true, closeOnContentClick: true }"
-            />
-          </v-col>
-        </v-row>
       </div>
     </v-form>
   </common-dialog>
@@ -859,7 +881,7 @@ const fileImported = ref(false);
 const taggingEnabled = ref(false);
 
 const actionTmp = ref<Action>(
-  props.action ? { ...props.action } : getEmptyAction()
+  applyDefaultConfigs(props.action ? { ...props.action } : getEmptyAction())
 );
 
 const templateTypes = [
@@ -875,15 +897,37 @@ onMounted(() => {
 
 watch(dialog, (val) => {
   if (val) {
-    actionTmp.value = props.action ? { ...props.action } : getEmptyAction();
+    actionTmp.value = applyDefaultConfigs(
+      props.action ? { ...props.action } : getEmptyAction()
+    );
     taggingEnabled.value = actionTmp.value.taggingAction != null;
-    if (!actionTmp.value.changeType) {
-      actionTmp.value.changeType = "normal";
-    }
-    importedFile.value = null;
-    fileImported.value = false;
+    // ... existing code ...
   }
 });
+
+// Re-align configs once the async loaded lists arrive
+watch([() => props.snowConfigs, () => props.awxConfigs], () => {
+  if (!dialog.value) return;
+  actionTmp.value = applyDefaultConfigs(actionTmp.value);
+});
+
+watch(
+  () => props.snowConfigs,
+  () => {
+    if (dialog.value && !actionTmp.value.snowConfig) {
+      actionTmp.value.snowConfig = getDefaultSnowConfig();
+    }
+  }
+);
+
+watch(
+  () => props.awxConfigs,
+  () => {
+    if (dialog.value && actionTmp.value.awxJobEnabled) {
+      actionTmp.value = applyDefaultConfigs(actionTmp.value);
+    }
+  }
+);
 
 watch(
   () => actionTmp.value.changeType,
@@ -915,9 +959,9 @@ watch(selectedAction, (action) => {
     return;
   }
 
-  actionTmp.value = structuredClone(toRaw(action));
+  actionTmp.value = applyDefaultConfigs(structuredClone(toRaw(action)));
 
-  // Identifier zurücksetzen
+  // Reset identifier
   actionTmp.value.identifier = "";
   taggingEnabled.value = actionTmp.value.taggingAction != null;
 });
@@ -927,7 +971,7 @@ function getEmptyAction(): Action {
     identifier: "",
     title: "",
     awxConfig: null,
-    snowConfig: null,
+    snowConfig: getDefaultSnowConfig(),
     description: "",
     comment: "",
     enabled: false,
@@ -978,8 +1022,31 @@ function openLink() {
   );
 }
 
+// Returns the default ServiceNow config selected in the integrations (fallback: first config)
+function getDefaultSnowConfig(): SnowConfig | null {
+  return (
+    props.snowConfigs.find((config) => config.isDefault) ??
+    props.snowConfigs[0] ??
+    null
+  );
+}
+
+// Preselects the default ServiceNow config and aligns existing configs by id
+function applyDefaultConfigs(action: Action): Action {
+  const snowMatch = props.snowConfigs.find(
+    (config) => config.id === action.snowConfig?.id
+  );
+  action.snowConfig = snowMatch ?? getDefaultSnowConfig();
+
+  const awxMatch = props.awxConfigs.find(
+    (config) => config.id === action.awxConfig?.id
+  );
+  action.awxConfig = awxMatch ?? null;
+  return action;
+}
+
 function onImport(action: Action) {
-  actionTmp.value = action;
+  actionTmp.value = applyDefaultConfigs(action);
   taggingEnabled.value = action.taggingAction != null;
 }
 
@@ -990,7 +1057,10 @@ function handleFileImport(files: File | File[] | null) {
     .text()
     .then((text) => {
       const parsed = JSON.parse(text);
-      actionTmp.value = { ...getEmptyAction(), ...parsed };
+      actionTmp.value = applyDefaultConfigs({
+        ...getEmptyAction(),
+        ...parsed,
+      });
       taggingEnabled.value = actionTmp.value.taggingAction != null;
       fileImported.value = true;
     })
@@ -1024,25 +1094,6 @@ function save() {
   });
 }
 
-function onSnowEnabledChange(enabled: boolean | null) {
-  if (!enabled) {
-    actionTmp.value.snowConfig = null;
-    actionTmp.value.changeRequired = false;
-    actionTmp.value.taggingAction = null;
-    taggingEnabled.value = false;
-    // Reset change details
-    actionTmp.value.changeJustification = null;
-    actionTmp.value.changeImplementationPlan = null;
-    actionTmp.value.changeRiskImpactAnalysis = null;
-    actionTmp.value.changeBackoutPlan = null;
-    actionTmp.value.changeTemplate = null;
-    actionTmp.value.changeAction = "other";
-  } else if (props.snowConfigs.length > 0) {
-    actionTmp.value.snowConfig = props.snowConfigs[0] as SnowConfig;
-    actionTmp.value.createIncidents = true;
-  }
-}
-
 function onTaggingEnabledChange(enabled: boolean | null) {
   taggingEnabled.value = !!enabled;
   if (!enabled) {
@@ -1050,3 +1101,17 @@ function onTaggingEnabledChange(enabled: boolean | null) {
   }
 }
 </script>
+
+<style scoped>
+/* Vuetify-Standard ist 24px vertikaler Abstand (12px margin + 12px padding).
+   Hier auf insgesamt 8px reduziert (4px margin + 4px padding). */
+.compact-form :deep(.v-row) {
+  margin-top: -4px;
+  margin-bottom: -4px;
+}
+
+.compact-form :deep(.v-col) {
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+</style>

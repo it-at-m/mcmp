@@ -21,7 +21,7 @@ import org.hibernate.annotations.ColumnTransformer;
 public class Action extends AbstractEntity {
 
     @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "snow_id")
+    @JoinColumn(name = "snow_id", nullable = false)
     @ToString.Exclude
     private SnowConfig snowConfig;
 

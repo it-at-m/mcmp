@@ -220,6 +220,7 @@ refarch-gateway/*
 
 # Frontend build
 mcmp-frontend/build
+mcmp-frontend/cache
 mcmp-frontend/reports
 route-map.d.ts
 

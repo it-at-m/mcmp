@@ -23,6 +23,18 @@ type ConfigAwx struct {
 	// SyntheticPerJobCapacity is the assumed capacity per job if AWX reports none
 	// (DB check constraint: 1..100).
 	SyntheticPerJobCapacity int `gorm:"not null;default:10" json:"synthetic_per_job_capacity"`
+
+	// McmpAwxOrganizationID is the AWX organisation owning the templates and labels.
+	// It is optional (NULL in the database) and replaces the former global config
+	// value GENERAL.AwxOrganizationID.
+	McmpAwxOrganizationID *int `gorm:"column:mcmp_awx_organization_id" json:"mcmp_awx_organization_id"`
+
+	// SelfTestWorkflowTemplateID references the workflow template used for self-tests.
+	// It is optional (NULL in the database).
+	SelfTestWorkflowTemplateID *int `gorm:"column:self_test_workflow_template_id" json:"self_test_workflow_template_id"`
+
+	// SelfTestEnabled enables the self-test for this AWX instance.
+	SelfTestEnabled bool `gorm:"column:self_test_enabled;not null;default:false" json:"self_test_enabled"`
 }
 
 func (ConfigAwx) TableName() string {

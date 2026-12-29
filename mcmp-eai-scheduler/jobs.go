@@ -171,35 +171,61 @@ func processJobs(cfg *Config, mcmpClient *db.Client, awxClients map[int64]*awxCl
 
 			// Check if the limit of the AWX instance is already reached in this run.
 			// allowAwxJob() evaluates the free capacity on first use, so an instance
-			// without a job in this run is never contacted.
+			// without a job in this run is never contacted. This runs before the
+			// self-test, so no self-test workflow is started when the budget is
+			// already exhausted.
 			if awxConfig != nil && !awxConfig.allowAwxJob() {
 				logger.Info("  -> Status 'Approved': Skipping Job - Max AWX jobs limit reached",
 					"id", job.ID, "awxId", awxConfig.id, "limit", awxConfig.jobLimitFor(), "created", awxConfig.createdAwxJobs)
 				continue
 			}
 
+			// The self-test gates new launches only. Already running jobs are polled
+			// further down in the 'awx_running' block and stay unaffected.
+			if awxConfig != nil && awxConfig.selfTestEnabled {
+				if selfTestErr := awxConfig.ensureSelfTest(); selfTestErr != nil {
+					logger.Info("  -> AWX self-test failed. Moving job to waiting for AWX enablement.",
+						"id", job.ID, "awxId", awxConfig.id, "error", selfTestErr)
+					if err := waitForAwxEnablement(mcmpClient, job); err != nil {
+						logger.Error("Failed to update job", "id", job.ID, "error", err)
+					}
+					continue
+				}
+			}
+
 			logVMStatusChange(siemLogger, job, cfg.GENERAL.DefaultServiceNowUserSysID)
 
-			err = createAwxJob(cfg, mcmpClient, awxClients, snowClients, callbackURLIncident, job)
+			err = createAwxJob(mcmpClient, awxClients, snowClients, callbackURLIncident, job)
 			if err != nil {
-				var permErr *PermanentLaunchError
-				if errors.As(err, &permErr) {
+				if permErr, ok := errors.AsType[*PermanentLaunchError](err); ok {
 					// 3xx/4xx Fehler: Dauerhafter Fehler, kein Retry.
 					logger.Error("  -> Permanent error creating AWX job for job ID", "id", job.ID, "error", err)
 
 					errMsg := permErr.Error()
+
+					// The launch failed before an AWX job could be started
+					// (e.g., because 'ask_labels_on_launch' is not enabled on the template).
+					// Consequently, no 'cmp.awx_job' record exists from which the
+					// organization could be derived. The information required for incident
+					// assignment will instead be retrieved from the template itself;
+					// if that fails, the system will fall back to the default owner.
+					ownerTeam := readAwxTemplateOwnerTeam(awxConfig, job)
+
 					failedAwxJob := &db.AwxJob{
 						JobID:              job.ID,
 						AwxJobStatus:       db.AwxStatusFailed,
 						AwxError:           &errMsg,
 						AwxJobErrorMessage: &errMsg,
 					}
+					if ownerTeam != "" {
+						failedAwxJob.AwxJobOrg = &ownerTeam
+					}
 					if saveErr := mcmpClient.SaveAwxJob(failedAwxJob); saveErr != nil {
 						logger.Error("Failed to save failed AWX job record", "id", job.ID, "error", saveErr)
 					}
 
 					awxSummary, awxDetails, awxHint := describeAwxLaunchError(permErr, job)
-					if job.CreateIncidents && handleAwxIncident(callbackURLIncident, mcmpClient, snowClients, job, failedAwxJob, awxSummary, awxDetails, awxHint, "") {
+					if job.CreateIncidents && handleAwxIncident(callbackURLIncident, mcmpClient, snowClients, job, failedAwxJob, awxSummary, awxDetails, awxHint, ownerTeam) {
 						logger.Info("  -> Incident created for permanent AWX launch error", "id", job.ID)
 						continue
 					}

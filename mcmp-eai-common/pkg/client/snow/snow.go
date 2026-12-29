@@ -10,7 +10,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 
@@ -142,18 +141,8 @@ func NewClient(config ClientConfig) (*Client, error) {
 			return nil, fmt.Errorf("invalid proxy URL: %w", err)
 		}
 		transport.Proxy = http.ProxyURL(proxyURL)
-		// Der Proxy ist bereits fest am Transport konfiguriert. Die
-		// Umgebungsvariablen werden zusätzlich für Bibliotheken gesetzt, die
-		// sie selbst auslesen – ein Fehler hier darf den Aufbau nicht abbrechen.
-		if err := os.Setenv("HTTP_PROXY", config.ProxyURL); err != nil {
-			c.DebugPrintf("failed to set HTTP_PROXY environment variable: %v", err)
-		}
-		if err := os.Setenv("HTTPS_PROXY", config.ProxyURL); err != nil {
-			c.DebugPrintf("failed to set HTTPS_PROXY environment variable: %v", err)
-		}
 		if config.Debug {
 			c.DebugPrintf("Using proxy: %s", config.ProxyURL)
-			c.DebugPrintf("Set proxy environment variables")
 		}
 	}
 

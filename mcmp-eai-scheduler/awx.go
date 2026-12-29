@@ -26,6 +26,20 @@ type JobUpdater interface {
 // client when the HTTP response body does not match the expected schema.
 const awxResponseDecodeErrorMarker = "could not decode response body"
 
+// awxDecodeErrorBody returns the raw response body attached to an AWX client
+// decode error. It returns "" when the body is not available, so the incident
+// text simply omits the "AWX-Antwort" line in that case.
+func awxDecodeErrorBody(err error) string {
+	if err == nil {
+		return ""
+	}
+	var decodeErr *awx.DecodeError
+	if errors.As(err, &decodeErr) {
+		return decodeErr.Body
+	}
+	return ""
+}
+
 // awxResponseDecodeErrorMarker is kept as a fallback for client versions which
 // still return the decode failure as a plain error string.
 func isPermanentAwxClientError(err error) bool {
@@ -42,6 +56,22 @@ func isPermanentAwxClientError(err error) bool {
 	}
 
 	return strings.Contains(err.Error(), awxResponseDecodeErrorMarker)
+}
+
+// awxLabelsNotAllowedMarker is part of the error text returned by the AWX client
+// when labels are passed to a launch but the template does not allow setting them
+// on launch (ask_labels_on_launch is false). The client checks this before sending
+// the launch request, so no AWX job was started.
+const awxLabelsNotAllowedMarker = "labels cannot be set on launch"
+
+// isAwxLabelsNotAllowedError reports whether a launch failed because labels cannot be
+// set on launch for the template. Retrying the launch cannot succeed until the option
+// "Prompt on launch" for labels is enabled on the template, so the error is permanent.
+func isAwxLabelsNotAllowedError(err error) bool {
+	if err == nil {
+		return false
+	}
+	return strings.Contains(err.Error(), awxLabelsNotAllowedMarker)
 }
 
 // isTemporaryAwxError reports whether an AWX error is transient and the operation
@@ -66,7 +96,15 @@ func isTemporaryAwxError(err error) bool {
 type PermanentLaunchError struct {
 	StatusCode int
 	Message    string
-	Err        error
+	// ResponseBody contains the raw AWX response body when the client exposes it.
+	// The AWX client keeps the excerpt already length-limited, so it can be added
+	// to the incident text without further truncation.
+	ResponseBody string
+	Err          error
+	// LabelsNotAllowed marks a launch which was rejected because the template does
+	// not allow setting labels on launch (ask_labels_on_launch is false). No AWX job
+	// was started in this case.
+	LabelsNotAllowed bool
 }
 
 func (e *PermanentLaunchError) Error() string {
@@ -83,14 +121,15 @@ func (e *PermanentLaunchError) Unwrap() error {
 // waitForAwxEnablement moves the job into the waiting state which is used when the AWX
 // instance of the job is disabled or its client cannot be created.
 func waitForAwxEnablement(mcmpClient *db.Client, job *db.Job) error {
-	if job.Status == db.JobStatusWaitingForAwxEnablement {
+	if job.Status == db.JobStatusWaitingForAwxEnablement && job.AwxStatus == db.AwxStatusWaitingForAwxEnablement {
 		return nil
 	}
 	job.Status = db.JobStatusWaitingForAwxEnablement
+	job.AwxStatus = db.AwxStatusWaitingForAwxEnablement
 	return mcmpClient.UpdateJob(job)
 }
 
-func createAwxJob(cfg *Config, mcmpClient *db.Client, awxClients map[int64]*awxClientConfig, snowClients map[int64]*snowClient, callbackURLIncident string, job *db.Job) error {
+func createAwxJob(mcmpClient *db.Client, awxClients map[int64]*awxClientConfig, snowClients map[int64]*snowClient, callbackURLIncident string, job *db.Job) error {
 	logger.DebugPrintf("START - create awx job\n")
 	if !job.AwxJobEnabled {
 		logger.Info("Job is not a awx job. Skipping creation of awx job.", "id", job.ID)
@@ -262,19 +301,19 @@ func createAwxJob(cfg *Config, mcmpClient *db.Client, awxClients map[int64]*awxC
 
 	// Create a label for the MCMP job before the AWX job is started.
 	mcmpLabelName := fmt.Sprintf("MCMP_JOB_%d", job.ID)
-	label, err := awxClient.LabelService.GetOrCreateLabel(mcmpLabelName, cfg.GENERAL.AwxOrganizationID)
+	label, err := awxClient.LabelService.GetOrCreateLabel(mcmpLabelName, awxInstance.organizationID)
 	if err != nil {
 		// A 5xx response (e.g. 504 Gateway Time-out) or a network error is transient:
 		// the label creation is retried on the next scheduler run instead of failing
 		// the job and opening a ServiceNow incident.
 		if isTemporaryAwxError(err) {
 			logger.Warn("Temporary error creating AWX label for job. Will retry on next run",
-				"id", job.ID, "label", mcmpLabelName, "organizationId", cfg.GENERAL.AwxOrganizationID, "error", err)
+				"id", job.ID, "label", mcmpLabelName, "organizationId", awxInstance.organizationID, "error", err)
 			return fmt.Errorf("failed to get or create AWX label %q: %w", mcmpLabelName, err)
 		}
 
 		errMsg := fmt.Sprintf("Das AWX-Label %q konnte im AWX nicht angelegt werden: %v", mcmpLabelName, err)
-		logger.Error("Failed to get or create AWX label for job", "id", job.ID, "label", mcmpLabelName, "organizationId", cfg.GENERAL.AwxOrganizationID, "error", err)
+		logger.Error("Failed to get or create AWX label for job", "id", job.ID, "label", mcmpLabelName, "organizationId", awxInstance.organizationID, "error", err)
 
 		failedAwxJob := &db.AwxJob{
 			JobID:              job.ID,
@@ -287,7 +326,7 @@ func createAwxJob(cfg *Config, mcmpClient *db.Client, awxClients map[int64]*awxC
 		}
 
 		summary := fmt.Sprintf("Das AWX-Label %q konnte im AWX nicht angelegt werden: %v", mcmpLabelName, err)
-		details := fmt.Sprintf("AWX-Label: %s\nAWX-Organisation-ID: %d\nUrsache: %v", mcmpLabelName, cfg.GENERAL.AwxOrganizationID, err)
+		details := fmt.Sprintf("AWX-Label: %s\nAWX-Organisation-ID: %d\nUrsache: %v", mcmpLabelName, awxInstance.organizationID, err)
 		hint := "Bitte prüfen Sie die AWX-Konfiguration und die Berechtigungen des technischen AWX-Benutzers zum Anlegen von Labels."
 
 		// No AWX job exists yet, so there is no workflow organisation to derive an
@@ -764,9 +803,11 @@ func handleAwxLaunchError(serviceName string, err error) error {
 		case awxErr.StatusCode >= 300 && awxErr.StatusCode < 500:
 			// 3xx/4xx: Permanent - kein Retry
 			return &PermanentLaunchError{
-				StatusCode: awxErr.StatusCode,
-				Message:    awxErr.Message,
-				Err:        err,
+				StatusCode:       awxErr.StatusCode,
+				Message:          awxErr.Message,
+				ResponseBody:     awxErr.Body,
+				Err:              err,
+				LabelsNotAllowed: isAwxLabelsNotAllowedError(err),
 			}
 		default:
 			// 5xx etc.: Temporär - Retry beim nächsten Start
@@ -784,11 +825,82 @@ func handleAwxLaunchError(serviceName string, err error) error {
 			StatusCode: 0,
 			Message: fmt.Sprintf("%s returned a response body that does not match the "+
 				"expected AWX API schema: %v", serviceName, err),
-			Err: err,
+			ResponseBody: awxDecodeErrorBody(err),
+			Err:          err,
+		}
+	}
+
+	// The template does not allow setting labels on launch. The client rejects the
+	// launch before an AWX job is started, so retrying on every scheduler run cannot
+	// succeed until the template is fixed. The error is therefore permanent and has
+	// to open an incident instead of being retried forever.
+	if isAwxLabelsNotAllowedError(err) {
+		return &PermanentLaunchError{
+			StatusCode:       0,
+			Message:          err.Error(),
+			Err:              err,
+			LabelsNotAllowed: true,
 		}
 	}
 
 	return fmt.Errorf("failed to launch %s: %w", serviceName, err)
+}
+
+// readAwxTemplateOwnerTeam returns the AWX organisation of the template of the given job.
+// It is used when the launch failed before an AWX job was created, so the organisation
+// cannot be read from cmp.awx_job. Errors are logged and result in an empty team, so the
+// incident falls back to the default owner team.
+func readAwxTemplateOwnerTeam(awxConfig *awxClientConfig, job *db.Job) string {
+	if awxConfig == nil || job == nil || job.AwxTemplateID == nil || *job.AwxTemplateID <= 0 {
+		return ""
+	}
+
+	awxClient, err := awxConfig.Client()
+	if err != nil {
+		logger.Warn("Failed to create AWX client to read the template organisation", "id", job.ID, "error", err)
+		return ""
+	}
+
+	org, err := readAwxTemplateOrganization(awxClient, job.AwxTemplateType, int(*job.AwxTemplateID))
+	if err != nil {
+		logger.Warn("Failed to read the AWX organisation of the template for the incident assignment",
+			"id", job.ID, "templateId", *job.AwxTemplateID, "error", err)
+		return ""
+	}
+	return org
+}
+
+// readAwxTemplateOrganization returns the AWX organisation name of the given template.
+// The organisation is exposed as summary_fields.organization.name by the AWX API. It is
+// read from the template because a failed launch has not created an AWX job whose
+// organisation could be used instead.
+func readAwxTemplateOrganization(awxClient *awx.AWX, templateType db.AwxTemplateType, templateID int) (string, error) {
+	if awxClient == nil {
+		return "", errors.New("AWX client must not be nil")
+	}
+	if templateID <= 0 {
+		return "", fmt.Errorf("invalid AWX template ID %d", templateID)
+	}
+
+	if templateType == db.AwxTemplateTypeWorkflow {
+		template, err := awxClient.WorkflowJobTemplateService.GetWorkflowJobTemplateByID(templateID, nil)
+		if err != nil {
+			return "", fmt.Errorf("failed to read workflow job template %d: %w", templateID, err)
+		}
+		if template.SummaryFields != nil && template.SummaryFields.Organization != nil {
+			return strings.TrimSpace(template.SummaryFields.Organization.Name), nil
+		}
+		return "", nil
+	}
+
+	template, err := awxClient.JobTemplateService.GetJobTemplateByID(templateID, nil)
+	if err != nil {
+		return "", fmt.Errorf("failed to read job template %d: %w", templateID, err)
+	}
+	if template.SummaryFields != nil && template.SummaryFields.Organization != nil {
+		return strings.TrimSpace(template.SummaryFields.Organization.Name), nil
+	}
+	return "", nil
 }
 
 // readAwxJob reads a single AWX job (template or workflow) identified by its AWX

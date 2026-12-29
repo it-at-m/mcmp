@@ -33,6 +33,22 @@ func isQuickDiscoveryFailureStatus(status db.QuickdiscoveryStatus) bool {
 	}
 }
 
+// awxLabelsNotAllowedSummary builds the incident summary for a launch which was
+// rejected because the AWX template does not allow setting labels on launch. The
+// summary names the MCMP job and the template ID so the operator can fix the
+// correct template in AWX.
+func awxLabelsNotAllowedSummary(job *db.Job) string {
+	templateType := "AWX-Job-Template"
+	if job != nil && job.AwxTemplateType == db.AwxTemplateTypeWorkflow {
+		templateType = "AWX-Workflow-Template"
+	}
+	if job != nil && job.AwxTemplateID != nil {
+		return fmt.Sprintf("Der AWX-Job konnte nicht gestartet werden: Am %s %d (MCMP-Job %d) ist die Option \"Prompt on launch\" für Labels nicht aktiviert (ask_labels_on_launch ist false).",
+			templateType, *job.AwxTemplateID, job.ID)
+	}
+	return "Der AWX-Job konnte nicht gestartet werden: Am AWX-Template ist die Option \"Prompt on launch\" für Labels nicht aktiviert (ask_labels_on_launch ist false)."
+}
+
 // describeAwxLaunchError returns a human readable summary, technical details and
 // a resolution hint for a permanent AWX launch error.
 func describeAwxLaunchError(launchErr *PermanentLaunchError, job *db.Job) (string, string, string) {
@@ -43,9 +59,20 @@ func describeAwxLaunchError(launchErr *PermanentLaunchError, job *db.Job) (strin
 	// StatusCode 0 means the error did not originate from an HTTP response, e.g.
 	// when the AWX response body does not match the expected client schema.
 	// Printing "HTTP 0" in that case would be wrong and confuse the incident reader.
-	summary := fmt.Sprintf("Der AWX-Job konnte nicht gestartet werden: %s", launchErr.Message)
-	if launchErr.StatusCode != 0 {
-		summary = fmt.Sprintf("Der AWX-Job konnte nicht gestartet werden (HTTP %d): %s", launchErr.StatusCode, launchErr.Message)
+	var summary string
+	switch {
+	case launchErr.LabelsNotAllowed:
+		summary = awxLabelsNotAllowedSummary(job)
+	case launchErr.StatusCode != 0:
+		// Only the response body is appended, not the AWX client message: that
+		// message already contains "HTTP <code>", which would duplicate the
+		// "(HTTP <code>)" prefix added here.
+		summary = fmt.Sprintf("Der AWX-Job konnte nicht gestartet werden (HTTP %d)", launchErr.StatusCode)
+		if launchErr.ResponseBody != "" {
+			summary = fmt.Sprintf("%s: %s", summary, launchErr.ResponseBody)
+		}
+	default:
+		summary = "Der AWX-Job konnte nicht gestartet werden: Die Antwort von AWX konnte nicht ausgewertet werden (Schema-Decode-Fehler)."
 	}
 
 	details := &strings.Builder{}
@@ -56,27 +83,38 @@ func describeAwxLaunchError(launchErr *PermanentLaunchError, job *db.Job) (strin
 	if job.Awx.ApiEndpoint != "" {
 		details.WriteString(fmt.Sprintf("AWX-API-Endpunkt: %s\n", job.Awx.ApiEndpoint))
 	}
-	if launchErr.StatusCode != 0 {
+	// Only print an "HTTP-Status" line for a real HTTP error. In the other two cases
+	// the line names the actual root cause, so the incident reader can recognize it
+	// at a glance instead of being misled by an "HTTP-Status" prefix.
+	switch {
+	case launchErr.StatusCode != 0:
 		details.WriteString(fmt.Sprintf("HTTP-Status: %d\n", launchErr.StatusCode))
-	} else {
-		details.WriteString("HTTP-Status: kein HTTP-Fehler, die Antwort von AWX konnte nicht ausgewertet werden\n")
-	}
-	if launchErr.Message != "" {
-		details.WriteString(fmt.Sprintf("AWX-Meldung: %s\n", launchErr.Message))
-	}
-	if launchErr.Err != nil {
-		details.WriteString(fmt.Sprintf("Ursache: %v\n", launchErr.Err))
+	case launchErr.LabelsNotAllowed:
+		details.WriteString("Fehlerursache: Das AWX-Template erlaubt kein Setzen von Labels beim Start (ask_labels_on_launch ist false), daher wurde kein AWX-Job gestartet.\n")
+	default:
+		details.WriteString("Fehlerursache: Die Antwort von AWX konnte nicht ausgewertet werden (Schema-Decode-Fehler).\n")
+		if launchErr.ResponseBody != "" {
+			details.WriteString(fmt.Sprintf("AWX-Antwort: %s\n", launchErr.ResponseBody))
+		}
+		if launchErr.Err != nil {
+			details.WriteString(fmt.Sprintf("Ursache: %v\n", launchErr.Err))
+		}
 	}
 
 	hint := awxStatusHint(launchErr.StatusCode)
-	if launchErr.StatusCode == 0 {
+	if launchErr.LabelsNotAllowed {
+		// The template has to be changed in AWX before a launch can succeed. After the
+		// incident is resolved, the next scheduler run retries the launch automatically.
+		hint = "Aktivieren Sie im AWX-Template die Option \"Prompt on launch\" für Labels. " +
+			"Lösen Sie den Incident anschließend als gelöst, damit die MCMP den AWX-Job erneut startet."
+	} else if launchErr.StatusCode == 0 {
 		// awxStatusHint cannot interpolate the job ID, so the concrete label is built
 		// here where the job is known.
-		hint = fmt.Sprintf("Die Antwort von AWX konnte nicht ausgewertet werden. "+
-			"Bitte prüfen Sie im AWX-Webinterface, ob unter dem Label %q ein Job gestartet wurde, "+
+		hint = fmt.Sprintf("Die Antwort (Schema-Decode-Fehler) von AWX konnte nicht ausgewertet werden. "+
+			"Bitte prüfen Sie im AWX-Webinterface, ob unter dem Label %s ein Job gestartet wurde, "+
 			"und starten Sie den Job nicht erneut, solange dieser AWX-Job läuft. "+
 			"Informieren Sie das MCMP-Team.",
-			fmt.Sprintf("MCMP_JOB_%d", job.ID))
+			mcmpLabelName(job))
 	}
 
 	return summary, details.String(), hint
@@ -484,6 +522,58 @@ func writeAwxCoreDetails(b *strings.Builder, job *db.Job, awxJob *db.AwxJob, own
 	b.WriteString("\n\n")
 }
 
+// writeAwxWorkflowNodes renders the failed workflow nodes as a readable block. Each
+// node starts with its display name on its own line, followed by the owner, an
+// optional root-cause marker and the indented failure message. This keeps the often
+// multi-line Ansible output readable instead of collapsing everything into one long
+// line.
+func writeAwxWorkflowNodes(b *strings.Builder, failedNodes []db.AwxNode) {
+	if len(failedNodes) == 0 {
+		return
+	}
+
+	b.WriteString("Fehlgeschlagene Workflow-Nodes:\n")
+	for _, node := range failedNodes {
+		b.WriteString(fmt.Sprintf("- %s\n", nodeDisplayName(node)))
+
+		owner := nodeOwnerName(node)
+		if owner == "" {
+			owner = "nicht angegeben"
+		}
+		b.WriteString(fmt.Sprintf("  Eigentümer: %s\n", owner))
+
+		if node.JobIsRootCause {
+			b.WriteString("  Ursächlicher Node: ja\n")
+		}
+
+		b.WriteString("  Fehlermeldung:\n")
+		message := nodeFailureMessage(node)
+		if message == "" {
+			message = "keine Fehlermeldung verfügbar"
+		}
+		b.WriteString(indentLines(message, "    "))
+		b.WriteString("\n")
+	}
+}
+
+// indentLines prefixes every non-empty line of value with indent. Empty lines are
+// kept as plain blank lines so the readable structure of a multi-line message is
+// preserved without trailing whitespace.
+func indentLines(value, indent string) string {
+	lines := strings.Split(value, "\n")
+	var b strings.Builder
+	for _, line := range lines {
+		if line == "" {
+			b.WriteString("\n")
+			continue
+		}
+		b.WriteString(indent)
+		b.WriteString(line)
+		b.WriteString("\n")
+	}
+	return b.String()
+}
+
 // buildAwxIncidentDescription renders the structured description of an AWX incident.
 // It always lists the AWX template name, the AWX job ID, the AWX job status, the AWX job
 // link, the error message and the responsible owner. For workflow jobs the failed nodes
@@ -509,23 +599,7 @@ func buildAwxIncidentDescription(
 	writeAwxCoreDetails(&b, job, awxJob, owner)
 
 	if len(failedNodes) > 0 {
-		b.WriteString("Fehlgeschlagene Workflow-Nodes:\n")
-		for _, node := range failedNodes {
-			nodeOwner := nodeOwnerName(node)
-			if nodeOwner == "" {
-				nodeOwner = "nicht angegeben"
-			}
-			message := nodeFailureMessage(node)
-			if message == "" {
-				message = "keine Fehlermeldung verfügbar"
-			}
-			rootCause := ""
-			if node.JobIsRootCause {
-				rootCause = ", ursächlicher Node"
-			}
-			b.WriteString(fmt.Sprintf("- %s (Eigentümer: %s%s, Fehlermeldung: %s)\n", nodeDisplayName(node), nodeOwner, rootCause, message))
-		}
-		b.WriteString("\n")
+		writeAwxWorkflowNodes(&b, failedNodes)
 	}
 
 	if owner.team != "" && !ownerMapped {

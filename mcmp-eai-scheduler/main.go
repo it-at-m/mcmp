@@ -59,7 +59,6 @@ type General struct {
 	CallbackURLQuickDiscovery  string
 	CallbackURLIncident        string
 	DefaultServiceNowUserSysID string
-	AwxOrganizationID          int
 	DefaultIncidentOwnerTeam   string
 	AwxIncidentKbArticleLink   string
 }
@@ -115,9 +114,6 @@ func (cfg *Config) validateConfig() error {
 	}
 	if cfg.GENERAL.Identifier == "" {
 		return fmt.Errorf("MCMP identifier is not configured")
-	}
-	if cfg.GENERAL.AwxOrganizationID == 0 {
-		return fmt.Errorf("AWX organization ID is not configured")
 	}
 	if cfg.GENERAL.DefaultIncidentOwnerTeam == "" {
 		return fmt.Errorf("default incident owner team is not configured")
@@ -252,19 +248,33 @@ func run() error {
 			continue
 		}
 
-		awxClients[configAwx.ID] = &awxClientConfig{
-			id:                      configAwx.ID,
-			endpoint:                configAwx.ApiEndpoint,
-			username:                configAwx.ApiUsername,
-			password:                configAwx.ApiPassword,
-			debug:                   cfg.GENERAL.Debug,
-			maxJobsPerMinute:        configAwx.MaxJobsPerMinute,
-			capacityGreedinessPct:   configAwx.CapacityGreedinessPct,
-			syntheticPerJobCapacity: configAwx.SyntheticPerJobCapacity,
+		if configAwx.McmpAwxOrganizationID == nil || *configAwx.McmpAwxOrganizationID <= 0 {
+			logger.Error("Skipping AWX client config with invalid organization ID", "awxId", configAwx.ID)
+			continue
 		}
 
-		logger.DebugPrintf("Registered AWX client config for client ID: %d (maxJobsPerMinute: %d, capacityGreedinessPct: %d, syntheticPerJobCapacity: %d)",
-			configAwx.ID, configAwx.MaxJobsPerMinute, configAwx.CapacityGreedinessPct, configAwx.SyntheticPerJobCapacity)
+		awxClients[configAwx.ID] = &awxClientConfig{
+			id:                         configAwx.ID,
+			endpoint:                   configAwx.ApiEndpoint,
+			username:                   configAwx.ApiUsername,
+			password:                   configAwx.ApiPassword,
+			organizationID:             *configAwx.McmpAwxOrganizationID,
+			selfTestWorkflowTemplateID: configAwx.SelfTestWorkflowTemplateID,
+			selfTestEnabled:            configAwx.SelfTestEnabled,
+			debug:                      cfg.GENERAL.Debug,
+			maxJobsPerMinute:           configAwx.MaxJobsPerMinute,
+			capacityGreedinessPct:      configAwx.CapacityGreedinessPct,
+			syntheticPerJobCapacity:    configAwx.SyntheticPerJobCapacity,
+		}
+
+		if configAwx.SelfTestEnabled && (configAwx.SelfTestWorkflowTemplateID == nil || *configAwx.SelfTestWorkflowTemplateID <= 0) {
+			logger.Warn("AWX self-test is enabled but no self-test workflow template is configured",
+				"awxId", configAwx.ID)
+		}
+
+		logger.DebugPrintf("Registered AWX client config for client ID: %d (organizationID: %d, maxJobsPerMinute: %d, capacityGreedinessPct: %d, syntheticPerJobCapacity: %d, selfTestEnabled: %t)",
+			configAwx.ID, *configAwx.McmpAwxOrganizationID, configAwx.MaxJobsPerMinute, configAwx.CapacityGreedinessPct, configAwx.SyntheticPerJobCapacity, configAwx.SelfTestEnabled)
+
 	}
 
 	configSnowList, err := mcmpClient.GetAllConfigSnow()

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net/http"
 	"sync"
 
 	awx "github.com/euerla/goawx/client"
@@ -11,6 +12,31 @@ import (
 // MaxJobsPerMinute value (the column itself is NOT NULL with the default 20).
 const defaultMaxAwxJobsPerMinute = 20
 
+// awxUserAgent is sent with every request so AWX logs can attribute traffic to the
+// mcmp-eai-scheduler instead of the Go default "Go-http-client/1.1".
+const awxUserAgent = "MCMP-http-client/1.1"
+
+// userAgentTransport sets the User-Agent header on outgoing requests.
+type userAgentTransport struct {
+	base      http.RoundTripper
+	userAgent string
+}
+
+func (t *userAgentTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	req.Header.Set("User-Agent", t.userAgent)
+	return t.base.RoundTrip(req)
+}
+
+// newAwxHTTPClient returns the http.Client used for AWX API calls.
+func newAwxHTTPClient() *http.Client {
+	return &http.Client{
+		Transport: &userAgentTransport{
+			base:      http.DefaultTransport,
+			userAgent: awxUserAgent,
+		},
+	}
+}
+
 // awxClientConfig bundles one cmp.config_awx row for a single scheduler run.
 //
 // Both the AWX client and its job limit are created lazily on first use, so an instance
@@ -20,18 +46,25 @@ const defaultMaxAwxJobsPerMinute = 20
 // NOTE: the AWX client is deliberately NOT embedded anymore (an embedded nil pointer
 // would panic on the first promoted field access). Use Client() instead.
 type awxClientConfig struct {
-	id                      int64 // cmp.config_awx ID, used for logging
-	endpoint                string
-	username                string
-	password                string
-	debug                   bool
-	maxJobsPerMinute        int
-	capacityGreedinessPct   int
-	syntheticPerJobCapacity int
+	id                         int64 // cmp.config_awx ID, used for logging
+	endpoint                   string
+	username                   string
+	password                   string
+	organizationID             int  // AWX organisation owning the templates and labels
+	selfTestWorkflowTemplateID *int // workflow template ID used for self-tests (nil if not configured)
+	selfTestEnabled            bool // whether the self-test is enabled for this instance
+	debug                      bool
+	maxJobsPerMinute           int
+	capacityGreedinessPct      int
+	syntheticPerJobCapacity    int
 
 	once      sync.Once
 	client    *awx.AWX
 	clientErr error
+
+	// selfTestOnce guards the self-test so it runs at most once per scheduler run.
+	selfTestOnce sync.Once
+	selfTestErr  error
 
 	limitOnce sync.Once
 	jobLimit  int
@@ -42,7 +75,7 @@ type awxClientConfig struct {
 // Client returns the AWX client of the instance, creating it on first use.
 func (c *awxClientConfig) Client() (*awx.AWX, error) {
 	c.once.Do(func() {
-		c.client, c.clientErr = awx.NewAWXWithLogger(c.endpoint, c.username, c.password, nil, c.debug, logger)
+		c.client, c.clientErr = awx.NewAWXWithLogger(c.endpoint, c.username, c.password, newAwxHTTPClient(), c.debug, logger)
 		if c.clientErr != nil {
 			logger.Warn("Failed to create AWX client", "awxId", c.id, "error", c.clientErr)
 			return

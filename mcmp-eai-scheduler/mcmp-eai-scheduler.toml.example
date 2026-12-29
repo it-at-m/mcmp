@@ -5,9 +5,8 @@ CallbackUrlChange          = 'https://mcmp.example.org:8080/callback/change/'
 CallbackUrlQuickDiscovery  = 'https://mcmp.example.org:8080/callback/quickdiscovery/'
 CallbackUrlIncident        = 'https://mcmp.example.org:8080/callback/incident/'
 DefaultServiceNowUserSysID = '1234567890abcdef1234567890abcdef'
-AwxOrganizationID          = 102
 DefaultIncidentOwnerTeam   = '00000000000000000000000000000001'
-AwxIncidentKbArticleLink   = 'https://<service-now-host>/kb_view.do?sysparm_article=KB0012345
+AwxIncidentKbArticleLink   = 'https://<service-now-host>/kb_view.do?sysparm_article=KB0012345'
 
 [DATABASE]
 DSN        = 'host=/run/postgresql dbname=cmp sslmode=disable TimeZone=Europe/Berlin'

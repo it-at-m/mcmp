@@ -2,3 +2,6 @@ dist
 node_modules
 route-map.d.ts
 src/api/generated/*/**
+/reports/
+/build/
+/cache/

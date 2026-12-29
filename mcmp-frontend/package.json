@@ -10,14 +10,18 @@
   "scripts": {
     "dev": "vite",
     "test": "vitest run",
+    "typecheck": "vue-tsc --build --noEmit",
+    "format:check": "prettier . --check --cache",
+    "format:fix": "prettier . --write --cache",
+    "lint:eslint": "eslint . --max-warnings=0 --cache --concurrency off",
+    "lint": "npm run format:check && npm run lint:eslint && npm run typecheck",
+    "fix": "npm run format:fix && eslint . --fix --cache --concurrency off",
+    "audit": "npm audit --audit-level=high",
+    "verify": "npm run lint && npm run test && npm run audit",
     "build": "vue-tsc --build --noCheck && vite build && npm run post-build",
     "post-build": "cyclonedx-npm --omit dev --omit optional --output-reproducible -o dist/application.cdx.json",
-    "lint": "prettier . --check --cache && eslint . --cache --concurrency off && vue-tsc --build --noEmit",
-    "fix": "prettier . --write --cache && eslint . --fix --cache --concurrency off",
-    "fix prettier": "prettier . --write --cache",
     "build:war": "npm run build && node build-war.js",
-    "security:check": "npm audit && dependency-check --project mcmp-frontend --scan ./node_modules --out ./reports --enableExperimental false",
-    "security:check-html": "dependency-check.sh --project mcmp-frontend --scan ./node_modules --out ./reports --format HTML --enableExperimental false --disableYarnAudit"
+    "security:check": "npm audit --audit-level=high && dependency-check --project mcmp-frontend --scan ./node_modules --out ./reports --format HTML --disableYarnAudit ${NVD_API_KEY:+--nvdApiKey \"$NVD_API_KEY\"}"
   },
   "dependencies": {
     "@fontsource/roboto": "5.3.0",

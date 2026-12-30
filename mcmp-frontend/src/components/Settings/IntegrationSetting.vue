@@ -10,9 +10,31 @@
         @click="addItem(title)"
       />
     </template>
+    <div
+      v-if="title === 'Clouds'"
+      class="d-flex flex-wrap ga-4 mb-4"
+    >
+      <v-text-field
+        v-model="descriptionFilter"
+        label="Beschreibung filtern"
+        density="compact"
+        hide-details
+        clearable
+        style="max-width: 300px"
+      />
+      <v-select
+        v-model="cloudTypeFilter"
+        :items="cloudTypeOptions"
+        label="Cloud Type filtern"
+        density="compact"
+        hide-details
+        clearable
+        style="max-width: 220px"
+      />
+    </div>
     <v-data-table
       :headers="isSpecialTitle(title) ? specialHeaders[title] : headers"
-      :items="configsLocal"
+      :items="filteredConfigs"
       :items-per-page="-1"
       hide-default-footer
     >
@@ -23,6 +45,26 @@
           dark
         >
           {{ item.enabled ? "Aktiv" : "Inaktiv" }}
+        </v-chip>
+      </template>
+
+      <template #[`item.locked`]="{ item }">
+        <v-chip
+          v-if="title === 'Clouds' && 'locked' in item"
+          :color="item.locked ? '_green' : '_red'"
+          dark
+        >
+          {{ item.locked ? "Ja" : "Nein" }}
+        </v-chip>
+      </template>
+
+      <template #[`item.greenItEnabled`]="{ item }">
+        <v-chip
+          v-if="title === 'Clouds' && 'greenItEnabled' in item"
+          :color="item.greenItEnabled ? '_green' : '_red'"
+          dark
+        >
+          {{ item.greenItEnabled ? "Aktiv" : "Inaktiv" }}
         </v-chip>
       </template>
 
@@ -93,7 +135,7 @@ import type { InfobloxConfig } from "@/types/InfobloxConfig";
 import type { SnowConfig } from "@/types/SnowConfig";
 
 import { mdiDelete, mdiPencil, mdiPlus } from "@mdi/js";
-import { ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 
 import awxConfigService from "@/api/awxConfigService";
 import baasConfigService from "@/api/baasConfigService";
@@ -134,6 +176,8 @@ const specialHeaders = {
     { title: "Beschreibung", key: "apiDescription" },
     { title: "Cloud Type", key: "cloudType" },
     { title: "Status", key: "enabled", align: "center" },
+    { title: "Server bearbeitbar", key: "locked", align: "center" },
+    { title: "Green IT", key: "greenItEnabled", align: "center" },
     { title: "Bearbeiten/Löschen", key: "edit", sortable: false, align: "end" },
   ],
 } as const;
@@ -148,6 +192,35 @@ const editDialog = ref(false);
 const deleteDialog = ref(false);
 const toEdit = ref<Config>({} as Config);
 const configsLocal = ref<Config[]>([...props.configs]);
+
+const cloudTypeOptions = [
+  "VMWARE",
+  "PROXMOX",
+  "UCS_MANAGER",
+  "UCS_CIMC",
+  "OLVM",
+];
+const descriptionFilter = ref("");
+const cloudTypeFilter = ref<string | null>(null);
+
+const filteredConfigs = computed(() => {
+  if (props.title !== "Clouds") return configsLocal.value;
+  const description = (descriptionFilter.value ?? "").trim().toLowerCase();
+  return configsLocal.value.filter((item) => {
+    if (description) {
+      const itemDescription = (item.apiDescription ?? "").toLowerCase();
+      if (!itemDescription.includes(description)) return false;
+    }
+    if (
+      cloudTypeFilter.value &&
+      "cloudType" in item &&
+      item.cloudType !== cloudTypeFilter.value
+    ) {
+      return false;
+    }
+    return true;
+  });
+});
 
 watch(
   () => props.configs,
@@ -245,6 +318,7 @@ function addItem(title: string) {
       serverGui: "",
       cloudType: "",
       locked: false,
+      greenItEnabled: false,
       configInfobloxId: undefined,
       configBaasId: undefined,
     } as unknown as Cloud;

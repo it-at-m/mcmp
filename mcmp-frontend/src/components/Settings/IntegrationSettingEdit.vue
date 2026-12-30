@@ -262,6 +262,12 @@
             v-model="toEditCopy.locked"
             :color="toEditCopy.locked ? '_green' : '_red'"
           />
+
+          <strong>Green IT</strong>
+          <v-switch
+            v-model="toEditCopy.greenItEnabled"
+            :color="toEditCopy.greenItEnabled ? '_green' : '_red'"
+          />
         </template>
 
         <template v-if="toEditCopy?.type != 'infoblox'">

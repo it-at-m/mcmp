@@ -1,3 +1,4 @@
+import type { AwxTemplateType } from "@/types/AwxTemplateType";
 import type { TaggingAction } from "@/types/TaggingAction";
 
 export default class JobList {
@@ -14,7 +15,7 @@ export default class JobList {
     public awxExtraVars: string,
     public awxStartDate: string, // ISO string for Instant
     public awxTemplateId: number,
-    public awxTemplateType: string,
+    public awxTemplateType: AwxTemplateType,
     public awxVariables: string,
     public changeError: string,
     public changeLink: string,

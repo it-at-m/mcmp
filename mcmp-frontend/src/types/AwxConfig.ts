@@ -1,3 +1,4 @@
+import type { AwxTemplateType } from "./AwxTemplateType";
 import type { BaseIntegrationConfig } from "./BaseIntegrationConfig";
 
 export interface AwxConfig extends BaseIntegrationConfig {
@@ -9,6 +10,7 @@ export interface AwxConfig extends BaseIntegrationConfig {
   capacityGreedinessPct?: number;
   syntheticPerJobCapacity?: number;
   mcmpAwxOrganizationId?: number;
-  selfTestWorkflowTemplateId?: number;
+  selfTestTemplateId?: number;
+  selfTestTemplateType: AwxTemplateType;
   selfTestEnabled: boolean;
 }

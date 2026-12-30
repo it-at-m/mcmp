@@ -582,9 +582,9 @@
             <v-select
               v-model="actionTmp.awxTemplateType"
               label="AWX Template Type"
-              :items="templateTypes"
-              item-title="text"
-              item-value="key"
+              :items="awxTemplateTypeOptions"
+              item-title="title"
+              item-value="value"
               :rules="[rules.notEmptyRule('Pflichtfeld')]"
               :menu-props="{ persistent: true, closeOnContentClick: true }"
             />
@@ -593,7 +593,7 @@
             <v-text-field
               v-model="actionTmp.awxTemplateId"
               type="number"
-              :label="`AWX ${templateTypes.find((t) => t.key == actionTmp.awxTemplateType)?.text ?? 'Template'} ID`"
+              :label="`AWX ${awxTemplateTypeOptions.find((t) => t.value == actionTmp.awxTemplateType)?.title ?? 'Template'} ID`"
             />
           </v-col>
         </v-row>
@@ -848,6 +848,7 @@ import ActionImport from "@/components/Settings/actionImport.vue";
 import { useRules } from "@/composables/rules";
 import { STATUS_INDICATORS } from "@/constants";
 import { useSnackbarStore } from "@/stores/snackbar.ts";
+import { awxTemplateTypeOptions } from "@/types/AwxTemplateType";
 import { taggingActionOptions } from "@/types/TaggingAction";
 
 const props = defineProps<{
@@ -883,11 +884,6 @@ const taggingEnabled = ref(false);
 const actionTmp = ref<Action>(
   applyDefaultConfigs(props.action ? { ...props.action } : getEmptyAction())
 );
-
-const templateTypes = [
-  { key: "template", text: "Job Template" },
-  { key: "workflow", text: "Workflow Job Template" },
-];
 
 onMounted(() => {
   testenvService.getTestEnabled(loadingTestEnv).then((enabled) => {

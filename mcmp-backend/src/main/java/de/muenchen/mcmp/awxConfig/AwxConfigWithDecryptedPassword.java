@@ -21,7 +21,9 @@ public interface AwxConfigWithDecryptedPassword {
 
     Integer getMcmpAwxOrganizationId();
 
-    Integer getSelfTestWorkflowTemplateId();
+    Integer getSelfTestTemplateId();
+
+    String getSelfTestTemplateType();
 
     boolean getSelfTestEnabled();
 }

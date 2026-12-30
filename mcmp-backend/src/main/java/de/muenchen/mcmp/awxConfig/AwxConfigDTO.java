@@ -1,5 +1,6 @@
 package de.muenchen.mcmp.awxConfig;
 
+import de.muenchen.mcmp.action.AwxTemplateType;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -18,6 +19,7 @@ public record AwxConfigDTO(
         @Min(1) @Max(100) Integer capacityGreedinessPct,
         @Min(1) @Max(100) Integer syntheticPerJobCapacity,
         @Min(1) Integer mcmpAwxOrganizationId,
-        @Min(1) Integer selfTestWorkflowTemplateId,
+        @Min(1) Integer selfTestTemplateId,
+        AwxTemplateType selfTestTemplateType,
         boolean selfTestEnabled
 ) {}

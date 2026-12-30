@@ -134,9 +134,19 @@
             ]"
           />
 
-          <strong>Self-Test Workflow Template ID</strong>
+          <strong>Self-Test Template Typ</strong>
+          <v-select
+            v-model="toEditCopy.selfTestTemplateType"
+            :items="awxTemplateTypeOptions"
+            :rules="[
+              validationRules.notEmptyRule(
+                'Der Template Typ darf nicht leer sein.'
+              ),
+            ]"
+          />
+          <strong>Self-Test Template ID</strong>
           <v-text-field
-            v-model.number="toEditCopy.selfTestWorkflowTemplateId"
+            v-model.number="toEditCopy.selfTestTemplateId"
             type="number"
             min="1"
             :rules="[
@@ -146,7 +156,6 @@
               ),
             ]"
           />
-
           <strong>Self-Test aktiviert</strong>
           <v-switch
             v-model="toEditCopy.selfTestEnabled"
@@ -294,6 +303,7 @@ import { computed, onMounted, ref, toRaw } from "vue";
 import baasConfigService from "@/api/baasConfigService";
 import infobloxConfigService from "@/api/infobloxConfigService";
 import { useRules } from "@/composables/rules";
+import { awxTemplateTypeOptions } from "@/types/AwxTemplateType";
 
 export type Config =
   SnowConfig | AwxConfig | InfobloxConfig | BaasConfig | Cloud;

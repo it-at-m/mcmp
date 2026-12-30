@@ -217,7 +217,8 @@ function addItem(title: string) {
       capacityGreedinessPct: 80,
       syntheticPerJobCapacity: 10,
       mcmpAwxOrganizationId: undefined,
-      selfTestWorkflowTemplateId: undefined,
+      selfTestTemplateId: undefined,
+      selfTestTemplateType: "template",
       selfTestEnabled: false,
     } as unknown as AwxConfig;
   }

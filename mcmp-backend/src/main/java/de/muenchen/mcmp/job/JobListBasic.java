@@ -1,5 +1,6 @@
 package de.muenchen.mcmp.job;
 
+import de.muenchen.mcmp.action.AwxTemplateType;
 import de.muenchen.mcmp.types.TaggingAction;
 
 import java.time.Instant;
@@ -30,7 +31,7 @@ public interface JobListBasic {
 
     Long getAwxTemplateId();
 
-    String getAwxTemplateType();
+    AwxTemplateType getAwxTemplateType();
 
     String getAwxVariables();
 

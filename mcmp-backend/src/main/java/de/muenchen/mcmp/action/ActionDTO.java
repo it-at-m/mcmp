@@ -30,7 +30,7 @@ public record ActionDTO(
     String changeRiskImpactAnalysis,
     String changeBackoutPlan,
     Boolean awxJobEnabled,
-    String awxTemplateType,
+    AwxTemplateType awxTemplateType,
     Integer awxTemplateId,
     Integer awxInventoryId,
     String awxCredentials,

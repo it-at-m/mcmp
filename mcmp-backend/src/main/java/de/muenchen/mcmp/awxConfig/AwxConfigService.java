@@ -1,6 +1,7 @@
 package de.muenchen.mcmp.awxConfig;
 
 import de.muenchen.mcmp.action.ActionRepository;
+import de.muenchen.mcmp.action.AwxTemplateType;
 import de.muenchen.mcmp.configuration.EncryptionProperties;
 import lombok.AllArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -34,7 +35,10 @@ public class AwxConfigService {
                 .capacityGreedinessPct(awxConfig.getCapacityGreedinessPct())
                 .syntheticPerJobCapacity(awxConfig.getSyntheticPerJobCapacity())
                 .mcmpAwxOrganizationId(awxConfig.getMcmpAwxOrganizationId())
-                .selfTestWorkflowTemplateId(awxConfig.getSelfTestWorkflowTemplateId())
+                .selfTestTemplateId(awxConfig.getSelfTestTemplateId())
+                .selfTestTemplateType(awxConfig.getSelfTestTemplateType() == null
+                        ? null
+                        : AwxTemplateType.valueOf(awxConfig.getSelfTestTemplateType()))
                 .selfTestEnabled(awxConfig.getSelfTestEnabled())
                 .build();
     }
@@ -53,7 +57,10 @@ public class AwxConfigService {
                 awxConfigDTO.capacityGreedinessPct() != null ? awxConfigDTO.capacityGreedinessPct() : 80,
                 awxConfigDTO.syntheticPerJobCapacity() != null ? awxConfigDTO.syntheticPerJobCapacity() : 10,
                 awxConfigDTO.mcmpAwxOrganizationId(),
-                awxConfigDTO.selfTestWorkflowTemplateId(),
+                awxConfigDTO.selfTestTemplateId(),
+                awxConfigDTO.selfTestTemplateType() != null
+                        ? awxConfigDTO.selfTestTemplateType().name()
+                        : AwxTemplateType.template.name(),
                 awxConfigDTO.selfTestEnabled()
         );
     }
@@ -79,6 +86,9 @@ public class AwxConfigService {
         }
         if (updatedAwxConfig.getSyntheticPerJobCapacity() == null) {
             updatedAwxConfig.setSyntheticPerJobCapacity(awxConfigToUpdate.getSyntheticPerJobCapacity());
+        }
+        if (updatedAwxConfig.getSelfTestTemplateType() == null) {
+            updatedAwxConfig.setSelfTestTemplateType(awxConfigToUpdate.getSelfTestTemplateType());
         }
 
         awxConfigRepository.save(updatedAwxConfig);

@@ -20,11 +20,12 @@ public interface AwxConfigRepository extends JpaRepository<AwxConfig, Long> {
           capacity_greediness_pct,
           synthetic_per_job_capacity,
           mcmp_awx_organization_id,
-          self_test_workflow_template_id,
+          self_test_template_id,
+          self_test_template_type,
           self_test_enabled,
           created_at,
           updated_at
-        ) VALUES (
+       ) VALUES (
           :description,
           :username,
           pgp_sym_encrypt(:password, :key),
@@ -34,7 +35,8 @@ public interface AwxConfigRepository extends JpaRepository<AwxConfig, Long> {
           :capacityGreedinessPct,
           :syntheticPerJobCapacity,
           CAST(:mcmpAwxOrganizationId AS integer),
-          CAST(:selfTestWorkflowTemplateId AS integer),
+          CAST(:selfTestTemplateId AS integer),
+          CAST(:selfTestTemplateType AS cmp.awx_template_type),
           :selfTestEnabled,
           CURRENT_TIMESTAMP,
           CURRENT_TIMESTAMP
@@ -51,7 +53,8 @@ public interface AwxConfigRepository extends JpaRepository<AwxConfig, Long> {
             @Param("capacityGreedinessPct") int capacityGreedinessPct,
             @Param("syntheticPerJobCapacity") int syntheticPerJobCapacity,
             @Param("mcmpAwxOrganizationId") Integer mcmpAwxOrganizationId,
-            @Param("selfTestWorkflowTemplateId") Integer selfTestWorkflowTemplateId,
+            @Param("selfTestTemplateId") Integer selfTestTemplateId,
+            @Param("selfTestTemplateType") String selfTestTemplateType,
             @Param("selfTestEnabled") boolean selfTestEnabled
     );
 
@@ -71,19 +74,19 @@ UPDATE config_awx
 
     @Query(value = """
                 SELECT id, api_description, api_username,
-                       pgp_sym_decrypt(api_password_encrypted, :key) AS api_password,
-                       api_endpoint,
-                       enabled,
-                       max_jobs_per_minute,
-                       capacity_greediness_pct,
-                       synthetic_per_job_capacity,
-                       mcmp_awx_organization_id,
-                       self_test_workflow_template_id,
-                       self_test_enabled
+                pgp_sym_decrypt(api_password_encrypted, :key) AS api_password,
+                api_endpoint,
+                enabled,
+                max_jobs_per_minute,
+                capacity_greediness_pct,
+                synthetic_per_job_capacity,
+                mcmp_awx_organization_id,
+                self_test_template_id,
+                self_test_template_type::text AS self_test_template_type,
+                self_test_enabled
                 FROM cmp.config_awx
                 WHERE id = :id
                 """, nativeQuery = true)
-    AwxConfigWithDecryptedPassword findByIdDecrypted(@Param("id") Long id, @Param("key") String key);
-}
+    AwxConfigWithDecryptedPassword findByIdDecrypted(@Param("id") Long id, @Param("key") String key);}
 
 

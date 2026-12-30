@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/it-at-m/mcmp/mcmp-eai-common/pkg/db"
 )
 
 func awxSelfTestIntPtr(v int) *int {
@@ -62,7 +64,7 @@ func newSelfTestAWXTestServer(t *testing.T, launchStatus int, launchBody string,
 			if launchBody != "" {
 				fmt.Fprint(w, launchBody)
 			}
-		case strings.Contains(r.URL.Path, "workflow_jobs"):
+		case strings.Contains(r.URL.Path, "workflow_jobs"), strings.Contains(r.URL.Path, "/jobs/"):
 			w.WriteHeader(pollStatus)
 			if pollBody != "" {
 				fmt.Fprint(w, pollBody)
@@ -176,6 +178,101 @@ func TestNewSelfTestRunnerPollError(t *testing.T) {
 	}
 }
 
+func TestNewSelfTestRunnerWorkflowLaunchAndPoll(t *testing.T) {
+	srv := newSelfTestAWXTestServer(t,
+		http.StatusOK, `{"id":7,"job":7}`,
+		http.StatusOK, `{"id":7,"status":"pending"}`,
+	)
+	c := &awxClientConfig{
+		endpoint: srv.URL,
+		username: "user",
+		password: "pass",
+	}
+	c.selfTestTemplateType = db.AwxTemplateTypeWorkflow
+
+	runner, err := newSelfTestRunner(c)
+	if err != nil {
+		t.Fatalf("failed to create runner: %v", err)
+	}
+	if runner == nil {
+		t.Fatal("expected runner")
+	}
+
+	jobID, err := runner.launch(42)
+	if err != nil {
+		t.Fatalf("expected launch success, got %v", err)
+	}
+	if jobID != 7 {
+		t.Fatalf("expected job ID 7, got %d", jobID)
+	}
+
+	status, err := runner.poll(7)
+	if err != nil {
+		t.Fatalf("expected poll success, got %v", err)
+	}
+	if status != "pending" {
+		t.Fatalf("expected status pending, got %q", status)
+	}
+}
+
+func TestNewSelfTestRunnerUnsupportedTemplateType(t *testing.T) {
+	c := &awxClientConfig{}
+	c.selfTestTemplateType = db.AwxTemplateType("job-template")
+
+	runner, err := newSelfTestRunner(c)
+	if err == nil {
+		t.Fatal("expected error for unsupported template type")
+	}
+	if runner != nil {
+		t.Fatalf("expected nil runner, got %v", runner)
+	}
+	if !strings.Contains(err.Error(), "unsupported AWX self-test template type") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestRunSelfTestWorkflowTemplate(t *testing.T) {
+	stubAwxSelfTestTimings(t, 0, time.Millisecond, time.Second)
+	var launchedTemplateID int
+	stubAwxSelfTestRunner(t, &selfTestRunner{
+		launch: func(templateID int) (int, error) {
+			launchedTemplateID = templateID
+			return 11, nil
+		},
+		poll: func(jobID int) (string, error) {
+			if jobID != 11 {
+				t.Fatalf("unexpected job ID: %d", jobID)
+			}
+			return "successful", nil
+		},
+	})
+	c := &awxClientConfig{}
+	c.id = 1
+	c.selfTestTemplateID = awxSelfTestIntPtr(42)
+	c.selfTestTemplateType = db.AwxTemplateTypeWorkflow
+
+	if err := c.runSelfTest(); err != nil {
+		t.Fatalf("expected success, got %v", err)
+	}
+	if launchedTemplateID != 42 {
+		t.Fatalf("expected template ID 42, got %d", launchedTemplateID)
+	}
+}
+
+func TestRunSelfTestUnsupportedTemplateType(t *testing.T) {
+	c := &awxClientConfig{}
+	c.selfTestTemplateID = awxSelfTestIntPtr(42)
+	c.selfTestTemplateType = db.AwxTemplateType("job-template")
+
+	err := c.runSelfTest()
+	if err == nil {
+		t.Fatal("expected error for unsupported template type")
+	}
+	if !strings.Contains(err.Error(), "unsupported AWX self-test template type") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
 func TestRunSelfTestTemplateIDNotConfigured(t *testing.T) {
 	tests := []struct {
 		name string
@@ -188,7 +285,7 @@ func TestRunSelfTestTemplateIDNotConfigured(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			c := &awxClientConfig{selfTestWorkflowTemplateID: tt.id}
+			c := &awxClientConfig{selfTestTemplateID: tt.id}
 			err := c.runSelfTest()
 			if err == nil {
 				t.Fatal("expected error for unconfigured template ID")
@@ -203,8 +300,8 @@ func TestRunSelfTestTemplateIDNotConfigured(t *testing.T) {
 func TestRunSelfTestClientCreationError(t *testing.T) {
 	stubAwxSelfTestRunnerError(t, errors.New("client boom"))
 	c := &awxClientConfig{
-		id:                         1,
-		selfTestWorkflowTemplateID: awxSelfTestIntPtr(42),
+		id:                 1,
+		selfTestTemplateID: awxSelfTestIntPtr(42),
 	}
 
 	err := c.runSelfTest()
@@ -224,8 +321,8 @@ func TestRunSelfTestLaunchError(t *testing.T) {
 		},
 	})
 	c := &awxClientConfig{
-		id:                         1,
-		selfTestWorkflowTemplateID: awxSelfTestIntPtr(42),
+		id:                 1,
+		selfTestTemplateID: awxSelfTestIntPtr(42),
 	}
 
 	err := c.runSelfTest()
@@ -245,8 +342,8 @@ func TestRunSelfTestNoJobID(t *testing.T) {
 		},
 	})
 	c := &awxClientConfig{
-		id:                         1,
-		selfTestWorkflowTemplateID: awxSelfTestIntPtr(42),
+		id:                 1,
+		selfTestTemplateID: awxSelfTestIntPtr(42),
 	}
 
 	err := c.runSelfTest()
@@ -272,8 +369,8 @@ func TestRunSelfTestPollingError(t *testing.T) {
 		},
 	})
 	c := &awxClientConfig{
-		id:                         1,
-		selfTestWorkflowTemplateID: awxSelfTestIntPtr(42),
+		id:                 1,
+		selfTestTemplateID: awxSelfTestIntPtr(42),
 	}
 
 	err := c.runSelfTest()
@@ -305,8 +402,8 @@ func TestRunSelfTestSuccessful(t *testing.T) {
 		},
 	})
 	c := &awxClientConfig{
-		id:                         1,
-		selfTestWorkflowTemplateID: awxSelfTestIntPtr(42),
+		id:                 1,
+		selfTestTemplateID: awxSelfTestIntPtr(42),
 	}
 
 	if err := c.runSelfTest(); err != nil {
@@ -330,8 +427,8 @@ func TestRunSelfTestFailureStatus(t *testing.T) {
 				},
 			})
 			c := &awxClientConfig{
-				id:                         1,
-				selfTestWorkflowTemplateID: awxSelfTestIntPtr(42),
+				id:                 1,
+				selfTestTemplateID: awxSelfTestIntPtr(42),
 			}
 
 			err := c.runSelfTest()
@@ -357,8 +454,8 @@ func TestRunSelfTestTimeout(t *testing.T) {
 		},
 	})
 	c := &awxClientConfig{
-		id:                         1,
-		selfTestWorkflowTemplateID: awxSelfTestIntPtr(42),
+		id:                 1,
+		selfTestTemplateID: awxSelfTestIntPtr(42),
 	}
 
 	err := c.runSelfTest()
@@ -386,9 +483,9 @@ func TestEnsureSelfTestOnlyOnce(t *testing.T) {
 		},
 	})
 	c := &awxClientConfig{
-		id:                         1,
-		selfTestEnabled:            true,
-		selfTestWorkflowTemplateID: awxSelfTestIntPtr(42),
+		id:                 1,
+		selfTestEnabled:    true,
+		selfTestTemplateID: awxSelfTestIntPtr(42),
 	}
 
 	err1 := c.ensureSelfTest()

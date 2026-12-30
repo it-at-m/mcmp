@@ -254,27 +254,27 @@ func run() error {
 		}
 
 		awxClients[configAwx.ID] = &awxClientConfig{
-			id:                         configAwx.ID,
-			endpoint:                   configAwx.ApiEndpoint,
-			username:                   configAwx.ApiUsername,
-			password:                   configAwx.ApiPassword,
-			organizationID:             *configAwx.McmpAwxOrganizationID,
-			selfTestWorkflowTemplateID: configAwx.SelfTestWorkflowTemplateID,
-			selfTestEnabled:            configAwx.SelfTestEnabled,
-			debug:                      cfg.GENERAL.Debug,
-			maxJobsPerMinute:           configAwx.MaxJobsPerMinute,
-			capacityGreedinessPct:      configAwx.CapacityGreedinessPct,
-			syntheticPerJobCapacity:    configAwx.SyntheticPerJobCapacity,
+			id:                      configAwx.ID,
+			endpoint:                configAwx.ApiEndpoint,
+			username:                configAwx.ApiUsername,
+			password:                configAwx.ApiPassword,
+			organizationID:          *configAwx.McmpAwxOrganizationID,
+			selfTestTemplateID:      configAwx.SelfTestTemplateID,
+			selfTestTemplateType:    configAwx.SelfTestTemplateType,
+			selfTestEnabled:         configAwx.SelfTestEnabled,
+			debug:                   cfg.GENERAL.Debug,
+			maxJobsPerMinute:        configAwx.MaxJobsPerMinute,
+			capacityGreedinessPct:   configAwx.CapacityGreedinessPct,
+			syntheticPerJobCapacity: configAwx.SyntheticPerJobCapacity,
 		}
 
-		if configAwx.SelfTestEnabled && (configAwx.SelfTestWorkflowTemplateID == nil || *configAwx.SelfTestWorkflowTemplateID <= 0) {
-			logger.Warn("AWX self-test is enabled but no self-test workflow template is configured",
+		if configAwx.SelfTestEnabled && (configAwx.SelfTestTemplateID == nil || *configAwx.SelfTestTemplateID <= 0) {
+			logger.Warn("AWX self-test is enabled but no self-test template is configured",
 				"awxId", configAwx.ID)
 		}
 
-		logger.DebugPrintf("Registered AWX client config for client ID: %d (organizationID: %d, maxJobsPerMinute: %d, capacityGreedinessPct: %d, syntheticPerJobCapacity: %d, selfTestEnabled: %t)",
-			configAwx.ID, *configAwx.McmpAwxOrganizationID, configAwx.MaxJobsPerMinute, configAwx.CapacityGreedinessPct, configAwx.SyntheticPerJobCapacity, configAwx.SelfTestEnabled)
-
+		logger.DebugPrintf("Registered AWX client config for client ID: %d (organizationID: %d, maxJobsPerMinute: %d, capacityGreedinessPct: %d, syntheticPerJobCapacity: %d, selfTestEnabled: %t, selfTestTemplateType: %s)",
+			configAwx.ID, *configAwx.McmpAwxOrganizationID, configAwx.MaxJobsPerMinute, configAwx.CapacityGreedinessPct, configAwx.SyntheticPerJobCapacity, configAwx.SelfTestEnabled, configAwx.SelfTestTemplateType)
 	}
 
 	configSnowList, err := mcmpClient.GetAllConfigSnow()

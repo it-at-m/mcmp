@@ -29,9 +29,14 @@ type ConfigAwx struct {
 	// value GENERAL.AwxOrganizationID.
 	McmpAwxOrganizationID *int `gorm:"column:mcmp_awx_organization_id" json:"mcmp_awx_organization_id"`
 
-	// SelfTestWorkflowTemplateID references the workflow template used for self-tests.
-	// It is optional (NULL in the database).
-	SelfTestWorkflowTemplateID *int `gorm:"column:self_test_workflow_template_id" json:"self_test_workflow_template_id"`
+	// SelfTestTemplateID references the template used for self-tests (a job template
+	// or a workflow template, depending on SelfTestTemplateType). It is optional
+	// (NULL in the database).
+	SelfTestTemplateID *int `gorm:"column:self_test_template_id" json:"self_test_template_id"`
+
+	// SelfTestTemplateType defines whether the self-test template is a job template
+	// or a workflow template (DB enum awx_template_type, default 'template').
+	SelfTestTemplateType AwxTemplateType `gorm:"column:self_test_template_type;type:awx_template_type;not null;default:'template'" json:"self_test_template_type"`
 
 	// SelfTestEnabled enables the self-test for this AWX instance.
 	SelfTestEnabled bool `gorm:"column:self_test_enabled;not null;default:false" json:"self_test_enabled"`

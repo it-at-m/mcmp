@@ -46,17 +46,18 @@ func newAwxHTTPClient() *http.Client {
 // NOTE: the AWX client is deliberately NOT embedded anymore (an embedded nil pointer
 // would panic on the first promoted field access). Use Client() instead.
 type awxClientConfig struct {
-	id                         int64 // cmp.config_awx ID, used for logging
-	endpoint                   string
-	username                   string
-	password                   string
-	organizationID             int  // AWX organisation owning the templates and labels
-	selfTestWorkflowTemplateID *int // workflow template ID used for self-tests (nil if not configured)
-	selfTestEnabled            bool // whether the self-test is enabled for this instance
-	debug                      bool
-	maxJobsPerMinute           int
-	capacityGreedinessPct      int
-	syntheticPerJobCapacity    int
+	id                      int64 // cmp.config_awx ID, used for logging
+	endpoint                string
+	username                string
+	password                string
+	organizationID          int                // AWX organisation owning the templates and labels
+	selfTestTemplateID      *int               // job or workflow template ID used for self-tests (nil if not configured)
+	selfTestTemplateType    db.AwxTemplateType // whether the self-test template is a job or workflow template
+	selfTestEnabled         bool               // whether the self-test is enabled for this instance
+	debug                   bool
+	maxJobsPerMinute        int
+	capacityGreedinessPct   int
+	syntheticPerJobCapacity int
 
 	once      sync.Once
 	client    *awx.AWX

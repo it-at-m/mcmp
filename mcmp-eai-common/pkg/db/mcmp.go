@@ -450,7 +450,8 @@ func (c *Client) GetAllConfigAwx() ([]ConfigAwx, error) {
 			capacity_greediness_pct,
 			synthetic_per_job_capacity,
 			mcmp_awx_organization_id,
-			self_test_workflow_template_id,
+			self_test_template_id,
+			self_test_template_type,
 			self_test_enabled,
 			pgp_sym_decrypt(api_password_encrypted, ?) as api_password
 		FROM cmp.config_awx
@@ -477,7 +478,8 @@ func (c *Client) GetAllConfigAwx() ([]ConfigAwx, error) {
 			&result.CapacityGreedinessPct,
 			&result.SyntheticPerJobCapacity,
 			&result.McmpAwxOrganizationID,
-			&result.SelfTestWorkflowTemplateID,
+			&result.SelfTestTemplateID,
+			&result.SelfTestTemplateType,
 			&result.SelfTestEnabled,
 			&apiPasswordDecrypted,
 		)

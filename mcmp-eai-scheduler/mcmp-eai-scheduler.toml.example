@@ -39,12 +39,7 @@ MaxBackups = 31   # number of files
 MaxAge     = 31   # days
 Compress   = true # disabled by default
 
-[SIEM.QRadar]
-Host     = "qradar.example.org"
-Port     = 514
-Protocol = "udp" # tcp oder udp
-
-[SIEM.Splunk]
+cd ..[SIEM.Splunk]
 Host               = "splunk.example.org"
 Port               = 6514
 Protocol           = "tcp"

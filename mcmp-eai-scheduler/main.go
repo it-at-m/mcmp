@@ -206,9 +206,8 @@ func run() error {
 		}
 	}()
 	if cfg.SIEM.Enabled {
-		logger.DebugPrintf("SIEM Logger initialized. File: %s, QRadar: %s:%d (%s), Splunk: %s:%d (%s, TLS: %t)",
+		logger.DebugPrintf("SIEM Logger initialized. File: %s, Splunk: %s:%d (%s, TLS: %t)",
 			cfg.SIEM.File.Filename,
-			cfg.SIEM.QRadar.Host, cfg.SIEM.QRadar.Port, cfg.SIEM.QRadar.Protocol,
 			cfg.SIEM.Splunk.Host, cfg.SIEM.Splunk.Port, cfg.SIEM.Splunk.Protocol, cfg.SIEM.Splunk.UseTLS)
 		for _, t := range siemLogger.ActiveTargets() {
 			logger.Info("SIEM target registered", "target", t)

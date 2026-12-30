@@ -14,8 +14,8 @@ import (
 //
 // Two sink groups exist because a target may explicitly ask for the bare CEF
 // line:
-//   - syslogSinks receives syslog-framed lines (rotated file, QRadar, and
-//     Splunk in the recommended configuration)
+//   - syslogSinks receives syslog-framed lines (rotated file and Splunk in the
+//     recommended configuration)
 //   - rawSinks receives the bare CEF line (only for Format = "cef")
 type SiemLogger struct {
 	syslogSinks []sink
@@ -203,7 +203,7 @@ func (s *SiemLogger) logCefEvent(signatureID, eventName string, severity int, us
 		writeToAll(s.rawSinks, body)
 	}
 
-	// Syslog sinks (file, QRadar, Splunk): RFC3164 header in front of the CEF line.
+	// Syslog sinks (file, Splunk): RFC3164 header in front of the CEF line.
 	// PRI <14> = (Facility User(1) * 8) + Severity Info(6)
 	if len(s.syslogSinks) > 0 {
 		header := fmt.Sprintf("<14>%s %s ", time.Now().In(berlinLocation).Format(time.Stamp), s.hostname)

@@ -22,8 +22,8 @@ type SyslogTargetConfig struct {
 	ServerName string
 
 	// Format selects the wire format: "syslog" (default) or "cef".
-	// QRadar is a syslog receiver and needs the header; the Splunk input used
-	// by the Java backend expects the bare CEF line.
+	// "syslog" prefixes the CEF line with an RFC3164 header, "cef" sends the
+	// bare CEF line for Splunk inputs that expect it.
 	Format string
 }
 

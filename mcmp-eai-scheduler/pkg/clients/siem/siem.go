@@ -1,5 +1,5 @@
-// Package siem writes CEF events to a rotated file and to network targets:
-// QRadar receives syslog over UDP, Splunk a raw CEF stream over TCP/TLS.
+// Package siem writes CEF events to a rotated file and to the Splunk network
+// target over TCP/TLS (syslog framing by default, raw CEF when Format = "cef").
 package siem
 
 import (
@@ -60,7 +60,6 @@ type SiemConfig struct {
 		MaxAge     int  // days
 		Compress   bool // disabled by default
 	}
-	QRadar SyslogTargetConfig
 	Splunk SyslogTargetConfig
 }
 
@@ -153,29 +152,7 @@ func NewSiemLogger(cfg SiemConfig) *SiemLogger {
 		logger.closers = append(logger.closers, fileLogger)
 	}
 
-	// 2. QRadar target
-	if cfg.QRadar.Configured() {
-		writer, err := createNetworkWriter("qradar", cfg.QRadar)
-		if err != nil {
-			logger.initErrs = append(logger.initErrs, fmt.Errorf("qradar: %w", err))
-			log.Printf("Failed to configure QRadar SIEM writer: %v", err)
-		} else {
-			description := describeTarget("qradar", cfg.QRadar)
-			sk := sink{name: description, writer: writer}
-			if cfg.QRadar.WireFormat() == FormatCEF {
-				rawSinks = append(rawSinks, sk)
-			} else {
-				syslogSinks = append(syslogSinks, sk)
-			}
-			logger.targets = append(logger.targets, description)
-			logger.closers = append(logger.closers, writer)
-		}
-	} else if cfg.QRadar.Host != "" || cfg.QRadar.Port != 0 {
-		logger.initErrs = append(logger.initErrs,
-			fmt.Errorf("qradar: incomplete configuration (host=%q, port=%d)", cfg.QRadar.Host, cfg.QRadar.Port))
-	}
-
-	// 3. Splunk target (with TLS support)
+	// 2. Splunk target (with TLS support)
 	if cfg.Splunk.Configured() {
 		writer, err := createNetworkWriter("splunk", cfg.Splunk)
 		if err != nil {

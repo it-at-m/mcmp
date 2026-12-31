@@ -47,11 +47,14 @@ type (
 	}
 
 	Config struct {
-		Hostname  string `mapstructure:"Hostname"`
-		Username  string `mapstructure:"Username"`
-		Password  string `mapstructure:"Password"`
-		Enabled   bool   `mapstructure:"Enabled"`
-		VerifyTLS bool   `mapstructure:"VerifyTLS"`
+		Hostname string `mapstructure:"Hostname"`
+		Username string `mapstructure:"Username"`
+		Password string `mapstructure:"Password"`
+		Enabled  bool   `mapstructure:"Enabled"`
+		// InsecureSkipVerify disables TLS certificate verification. The zero
+		// value keeps verification enabled, so a missing or misspelled TOML key
+		// can never silently downgrade the connection.
+		InsecureSkipVerify bool `mapstructure:"InsecureSkipVerify"`
 	}
 
 	Client struct {
@@ -86,7 +89,14 @@ type (
 	}
 )
 
-func (c *Config) Validate() error {
+// IsEnabled reports whether this source is configured to run. It is part of
+// runner.SourceConfig, so the runner filters disabled sources centrally instead
+// of every EAI re-implementing that loop.
+func (c Config) IsEnabled() bool {
+	return c.Enabled
+}
+
+func (c Config) Validate() error {
 	if !c.Enabled {
 		return nil // Disabled configurations don't need validation
 	}
@@ -108,9 +118,9 @@ func NewClient(config Config, logger logging.Logger, isCIMC bool) (*Client, erro
 	}
 
 	httpClientConfig := httpclient.Config{
-		Username:        config.Username,
-		Password:        config.Password,
-		EnableTLSVerify: config.VerifyTLS,
+		Username:           config.Username,
+		Password:           config.Password,
+		InsecureSkipVerify: config.InsecureSkipVerify,
 	}
 
 	client, err := httpclient.NewClient(httpClientConfig, logger)

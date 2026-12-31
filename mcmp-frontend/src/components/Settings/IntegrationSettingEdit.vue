@@ -75,6 +75,94 @@
           />
         </template>
 
+        <template v-if="toEditCopy?.type == 'awx'">
+          <strong>Max. Jobs pro Minute</strong>
+          <v-text-field
+            v-model.number="toEditCopy.maxJobsPerMinute"
+            type="number"
+            min="1"
+            max="1000"
+            :rules="[
+              integerRangeRule(
+                1,
+                1000,
+                'Die Anzahl muss zwischen 1 und 1000 liegen.'
+              ),
+            ]"
+          />
+
+          <strong>Capacity Greediness (%)</strong>
+          <v-text-field
+            v-model.number="toEditCopy.capacityGreedinessPct"
+            type="number"
+            min="1"
+            max="100"
+            :rules="[
+              integerRangeRule(
+                1,
+                100,
+                'Der Wert muss zwischen 1 und 100 liegen.'
+              ),
+            ]"
+          />
+
+          <strong>Synthetic per Job Capacity</strong>
+          <v-text-field
+            v-model.number="toEditCopy.syntheticPerJobCapacity"
+            type="number"
+            min="1"
+            max="100"
+            :rules="[
+              integerRangeRule(
+                1,
+                100,
+                'Der Wert muss zwischen 1 und 100 liegen.'
+              ),
+            ]"
+          />
+
+          <strong>MCMP AWX Organization ID</strong>
+          <v-text-field
+            v-model.number="toEditCopy.mcmpAwxOrganizationId"
+            type="number"
+            min="1"
+            :rules="[
+              optionalIntegerMinRule(
+                1,
+                'Die ID muss eine ganze Zahl größer oder gleich 1 sein.'
+              ),
+            ]"
+          />
+
+          <strong>Self-Test Template Typ</strong>
+          <v-select
+            v-model="toEditCopy.selfTestTemplateType"
+            :items="awxTemplateTypeOptions"
+            :rules="[
+              validationRules.notEmptyRule(
+                'Der Template Typ darf nicht leer sein.'
+              ),
+            ]"
+          />
+          <strong>Self-Test Template ID</strong>
+          <v-text-field
+            v-model.number="toEditCopy.selfTestTemplateId"
+            type="number"
+            min="1"
+            :rules="[
+              optionalIntegerMinRule(
+                1,
+                'Die ID muss eine ganze Zahl größer oder gleich 1 sein.'
+              ),
+            ]"
+          />
+          <strong>Self-Test aktiviert</strong>
+          <v-switch
+            v-model="toEditCopy.selfTestEnabled"
+            :color="toEditCopy.selfTestEnabled ? '_green' : '_red'"
+          />
+        </template>
+
         <template v-if="toEditCopy?.type == 'cloud'">
           <strong>AWX Inventory ID</strong>
           <v-text-field
@@ -122,6 +210,28 @@
             v-model="toEditCopy.useProxy"
             :color="toEditCopy.useProxy ? '_green' : '_red'"
           />
+
+          <strong>Max. Jobs pro Minute</strong>
+          <v-text-field
+            v-model.number="toEditCopy.maxJobsPerMinute"
+            type="number"
+            min="1"
+            max="1000"
+            :rules="[
+              integerRangeRule(
+                1,
+                1000,
+                'Die Anzahl muss zwischen 1 und 1000 liegen.'
+              ),
+            ]"
+          />
+
+          <strong>Default-Konfiguration</strong>
+          <v-switch
+            v-model="toEditCopy.isDefault"
+            :color="toEditCopy.isDefault ? '_green' : '_red'"
+            persistent-hint
+          />
         </template>
 
         <template v-if="toEditCopy?.type == 'cloud'">
@@ -151,6 +261,12 @@
           <v-switch
             v-model="toEditCopy.locked"
             :color="toEditCopy.locked ? '_green' : '_red'"
+          />
+
+          <strong>Green IT</strong>
+          <v-switch
+            v-model="toEditCopy.greenItEnabled"
+            :color="toEditCopy.greenItEnabled ? '_green' : '_red'"
           />
         </template>
 
@@ -193,6 +309,7 @@ import { computed, onMounted, ref, toRaw } from "vue";
 import baasConfigService from "@/api/baasConfigService";
 import infobloxConfigService from "@/api/infobloxConfigService";
 import { useRules } from "@/composables/rules";
+import { awxTemplateTypeOptions } from "@/types/AwxTemplateType";
 
 export type Config =
   SnowConfig | AwxConfig | InfobloxConfig | BaasConfig | Cloud;
@@ -209,6 +326,25 @@ const emit = defineEmits<{
 const toEditCopy = ref<Config>({ ...toRaw(props.toEdit) });
 const validationRules = useRules();
 const form = ref<HTMLFormElement>();
+
+function integerRangeRule(min: number, max: number, message: string) {
+  return (value: number | string): true | string => {
+    const parsed = Number(value);
+    return Number.isInteger(parsed) && parsed >= min && parsed <= max
+      ? true
+      : message;
+  };
+}
+
+function optionalIntegerMinRule(min: number, message: string) {
+  return (value: number | string | null | undefined): true | string => {
+    if (value === null || value === undefined || value === "") {
+      return true;
+    }
+    const parsed = Number(value);
+    return Number.isInteger(parsed) && parsed >= min ? true : message;
+  };
+}
 
 // Infoblox
 const infobloxConfigs = ref<InfobloxConfig[]>([]);

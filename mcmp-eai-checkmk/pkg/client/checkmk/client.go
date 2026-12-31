@@ -33,14 +33,27 @@ var (
 
 // Config holds all configuration parameters for the CheckMK Client
 type Config struct {
-	Hostname  string `mapstructure:"Hostname"`
-	Username  string `mapstructure:"Username"`
-	Password  string `mapstructure:"Password"`
-	Enabled   bool   `mapstructure:"Enabled"`
-	VerifyTLS bool   `mapstructure:"VerifyTLS"`
+	Hostname string `mapstructure:"Hostname"`
+	Username string `mapstructure:"Username"`
+	Password string `mapstructure:"Password"`
+	Enabled  bool   `mapstructure:"Enabled"`
+
+	// InsecureSkipVerify disables TLS certificate verification for this source.
+	// The zero value (false) keeps verification enabled, so a missing or
+	// misspelled TOML key can never silently downgrade the connection.
+	InsecureSkipVerify bool `mapstructure:"InsecureSkipVerify"`
 }
 
-func (c *Config) Validate() error {
+// IsEnabled reports whether this source is configured to run. It is part of
+// runner.SourceConfig, so the runner filters disabled sources centrally instead
+// of every EAI re-implementing that loop.
+func (c Config) IsEnabled() bool {
+	return c.Enabled
+}
+
+// Validate deliberately has a value receiver: only then does a checkmk.Config
+// value (not just a pointer) satisfy runner.SourceConfig.
+func (c Config) Validate() error {
 	if !c.Enabled {
 		return nil // Disabled configurations don't need validation
 	}
@@ -68,9 +81,9 @@ func NewClient(config Config, logger logging.Logger) (*Client, error) {
 	}
 
 	httpClientConfig := httpclient.Config{
-		Username:        config.Username,
-		Password:        config.Password,
-		EnableTLSVerify: config.VerifyTLS,
+		Username:           config.Username,
+		Password:           config.Password,
+		InsecureSkipVerify: config.InsecureSkipVerify,
 	}
 
 	client, err := httpclient.NewClient(httpClientConfig, logger)

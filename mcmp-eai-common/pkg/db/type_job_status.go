@@ -12,6 +12,7 @@ const (
 	JobStatusAwxRunning                        JobStatus = "awx_running"
 	JobStatusAwxCompleted                      JobStatus = "awx_completed"
 	JobStatusWaitingForQuickdiscovery          JobStatus = "waiting_for_quickdiscovery"
+	JobStatusWaitingForDataImport              JobStatus = "waiting_for_data_import"
 	JobStatusQuickdiscoveryCompleted           JobStatus = "quickdiscovery_completed"
 	JobStatusWaitingForTagging                 JobStatus = "waiting_for_tagging"
 	JobStatusTaggingCompleted                  JobStatus = "tagging_completed"

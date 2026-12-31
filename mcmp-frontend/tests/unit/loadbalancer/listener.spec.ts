@@ -19,9 +19,11 @@ function mountListener(protocol: "tcp" | "http" | "https") {
 }
 
 function listenerProtocolSelect(wrapper: ReturnType<typeof mount>) {
-  return wrapper
+  const select = wrapper
     .findAllComponents(VSelect)
-    .find((c) => c.props("label") === "Listener Protokoll*")!;
+    .find((c) => c.props("label") === "Listener Protokoll*");
+  if (!select) throw new Error("Listener protocol select not found");
+  return select;
 }
 
 describe("LoadbalancerOrderListener.vue — protocol prop -> listener defaults", () => {
@@ -88,11 +90,13 @@ describe("LoadbalancerOrderListener.vue — user selects listener protocol", () 
 
 describe("LoadbalancerOrderListener.vue — TCP hardware acceleration checkbox", () => {
   function fastTcpCheckbox(wrapper: ReturnType<typeof mount>) {
-    return wrapper
+    const checkbox = wrapper
       .findAllComponents(VCheckbox)
       .find(
         (c) => c.props("label") === "TCP Hardwarebeschleunigung aktivieren"
-      )!;
+      );
+    if (!checkbox) throw new Error("Fast TCP checkbox not found");
+    return checkbox;
   }
 
   test("enabling it switches to fast-tcp and clears both TLS flags", () => {

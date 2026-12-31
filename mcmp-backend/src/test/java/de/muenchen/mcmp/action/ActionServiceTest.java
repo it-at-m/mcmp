@@ -56,7 +56,7 @@ public class ActionServiceTest {
                 .errorTitle("Error Title").errorDescription("Error Description")
                 .enabled(true).changeRequired(false)
                 .changeType("none").changeTemplate("")
-                .awxJobEnabled(false).awxTemplateType("template")
+                .awxJobEnabled(false).awxTemplateType(AwxTemplateType.template)
                 .awxTemplateId(0).awxInventoryId(0).awxCredentials("").awxJobType("").awxLimit("")
                 .awxJobTags("").awxSkipTags("").awxExtraVars("").awxScmBranch("").awxVerbosity(0)
                 .awxTimeout(0).awxForks(0).awxJobSliceCount(0).awxExecutionEnvironment(0)
@@ -79,7 +79,7 @@ public class ActionServiceTest {
         action.setChangeType(actionDTO.changeType());
         action.setChangeTemplate(actionDTO.changeTemplate());
         action.setAwxJobEnabled(actionDTO.awxJobEnabled());
-        action.setAwxTemplateType(AwxTemplateType.valueOf(actionDTO.awxTemplateType()));
+        action.setAwxTemplateType(AwxTemplateType.template);
         action.setAwxTemplateId(actionDTO.awxTemplateId());
         action.setAwxInventoryId(actionDTO.awxInventoryId());
         action.setAwxCredentials(actionDTO.awxCredentials());

@@ -1,8 +1,18 @@
 package processor
 
+import "github.com/it-at-m/mcmp/mcmp-eai-common/pkg/app"
+
 // CheckmkAggregatedData represents the aggregated performance data per host.
 type CheckmkAggregatedData struct {
-	Hosts map[string]HostMetrics `json:"hosts"`
+	app.EaiMetadata `json:"metadata"`
+	Hosts           map[string]HostMetrics `json:"hosts"`
+}
+
+func (d *CheckmkAggregatedData) SetEaiMetadata(meta app.EaiMetadata) {
+	d.EaiMetadata = meta
+}
+func (d *CheckmkAggregatedData) GetEaiMetadata() app.EaiMetadata {
+	return d.EaiMetadata
 }
 
 // HostMetrics holds the CPU and memory metrics for a specific host.

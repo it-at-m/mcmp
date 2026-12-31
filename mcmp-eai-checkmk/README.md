@@ -9,6 +9,7 @@
 - **Checkmk Integration**: Retrieves comprehensive performance data from multiple Checkmk systems
 - **Multi-Source Support**: Configurable connections to multiple Checkmk instances simultaneously
 - **MCMP API Integration**: Securely transmits processed data to MCMP endpoints via OAuth2
+- **Multi-Target Delivery**: Fans out to all configured MCMP backends; a failing backend is logged as a warning and does not abort the run
 - **Data Aggregation**: Combines CPU and memory metrics per host
 - **Comprehensive Logging**: Configurable log levels with file rotation support
 - **Data Export**: Creates local JSON backups of synchronized data
@@ -24,7 +25,7 @@ The application follows this data synchronization workflow:
 2. **Lock Acquisition**: Ensures only one instance is running (optional, configurable)
 3. **Checkmk Data Retrieval**: Fetches performance data for CPU utilization and memory metrics
 4. **Data Aggregation**: Combines metrics and organizes them by host
-5. **Data Transmission**: Sends processed data to MCMP API endpoint via OAuth2
+5. **Data Transmission**: Sends processed data to every configured MCMP backend via OAuth2
 6. **Local Backup**: Exports data to local JSON file for audit and debugging
 
 ### Configuration Structure
@@ -48,12 +49,15 @@ The application uses a TOML configuration file with the following sections:
 - **Enabled**: Enable/disable individual sources
 - **VerifyTLS**: TLS certificate verification toggle
 
-#### MCMP API Configuration
+#### MCMP API Configuration (multiple targets supported)
+
+Every `[[MCMP]]` block describes one independent backend with its own OAuth2 credentials and `ApiEndpoint`. The payload is delivered to all configured backends.
+
 - **OAuthUrl**: Keycloak authentication server URL
 - **OAuthRealm**: Authentication realm
 - **OAuthClientId**: OAuth2 client ID
 - **OAuthClientSecret**: OAuth2 client secret
-- **ApiEndpoint**: MCMP API endpoint for data submission
+- **ApiEndpoint**: MCMP API endpoint for data submission (**required** per backend)
 - **RequestTimeoutSeconds**: HTTP request timeout in seconds (default: 30)
 - **ConnectTimeoutSeconds**: Connection establishment timeout in seconds (default: 60)
 - **ReadTimeoutSeconds**: Response header read timeout in seconds (default: 60)
@@ -117,7 +121,7 @@ vim mcmp-eai-checkmk.toml
 Configure the following sections:
 - **LOGGING**: Set log level, output destination, rotation settings, and log file path
 - **CHECKMK**: Checkmk system connection details (multiple sources supported)
-- **MCMP**: MCMP API endpoint, OAuth2 credentials, and connection timeouts
+- **MCMP**: One `[[MCMP]]` block per MCMP API backend (endpoint, OAuth2 credentials, and connection timeouts)
 
 #### Configuration Example
 
@@ -139,12 +143,21 @@ Password  = "your-password"
 Enabled   = true
 VerifyTLS = true
 
-[MCMP]
+# Primary MCMP backend
+[[MCMP]]
 OAuthUrl          = "https://keycloak.example.com/auth"
 OAuthRealm        = "mcmp"
 OAuthClientId     = "your-client-id"
 OAuthClientSecret = "your-client-secret"
 ApiEndpoint       = "https://mcmp-api.example.com/api/checkmk/insert"
+
+# Secondary MCMP backend (second site / DR)
+[[MCMP]]
+OAuthUrl          = "https://keycloak.example.com/auth"
+OAuthRealm        = "mcmp"
+OAuthClientId     = "your-client-id"
+OAuthClientSecret = "your-client-secret"
+ApiEndpoint       = "https://mcmp-api-dr.example.com/api/checkmk/insert"
 ```
 
 ### Execution
@@ -159,8 +172,8 @@ This command executes the complete data synchronization workflow:
 2. Acquires single-instance lock (prevents concurrent execution)
 3. Connects to configured Checkmk systems
 4. Retrieves and aggregates performance data
-5. Authenticates with Keycloak and sends data to MCMP API
-6. Creates local backup file (`checkmk_export_<hostname>.json`)
+5. Authenticates with Keycloak and sends data to all configured MCMP backends (a failed delivery is logged, not fatal)
+6. Creates local backup file (checkmk_export_<hostname>.json)
 7. Releases lock on completion or error
 
 #### Debug Mode
@@ -183,6 +196,9 @@ The application implements robust error handling with the following features:
 - **Timeout Handling**: Configurable timeouts for connection, request, and read operations
 - **Lock Management**: Automatic cleanup of stale lock files from crashed instances
 - **Graceful Degradation**: Continues processing remaining sources even if individual sources fail
+- **Tolerant Delivery**: A failing send to one MCMP backend is logged as a warning and does not abort the run; the remaining backends still receive the payload
+- **Backend Startup Tolerance**: A backend whose client cannot be created is skipped at startup; the run only fails if no backend is usable at all
+
 - **Detailed Logging**: Comprehensive error logging with context information
 
 ## Architecture
@@ -219,7 +235,7 @@ mcmp-eai-common/             # Shared utilities and base classes
 - **Checkmk Client**: Handles REST API communication with Checkmk systems, including performance data queries
 - **Processor**: Aggregates performance metrics by host (CPU and memory utilization)
 - **Data Source**: Implements the common DataSource interface for the EAI runner
-- **MCMP Client**: Handles OAuth2 authentication and API communication with MCMP backend
+- **MCMP Targets**: mcmp.NewSendTargets builds one OAuth2 client per configured backend and pairs it with its ApiEndpoint (datasource.SendTarget); unreachable backends are skipped with a warning
 - **Logger**: Structured logging with configurable levels, formats, and file rotation
 - **Locker**: Ensures single-instance execution with automatic stale lock detection
 - **EAI Runner**: Generic orchestrator from mcmp-eai-common that manages data source lifecycle
@@ -230,8 +246,9 @@ The application processes multiple Checkmk sources concurrently:
 
 1. **Parallel Execution**: Each enabled Checkmk source is processed in its own goroutine
 2. **Synchronization**: WaitGroup ensures all sources complete before shutdown
-3. **Error Aggregation**: All errors from parallel operations are collected and returned
-4. **Resource Limits**: HTTP client connection pooling prevents resource exhaustion
+3. **Error Aggregation**: Errors from parallel fetching operations are collected and returned; send errors do not abort the run
+4. **Resource Limits**: HTTP client connection pooling prevents resource exhaustion 
+5. **Fan-out**: Each source delivers its payload to every configured MCMP target; a failed delivery is logged and does not fail the source
 
 ## Data Model
 
@@ -328,7 +345,7 @@ ls -la /tmp/mcmp-eai-checkmk.pid
 If the file exists but the process is not running, it's safe to delete it manually.
 
 ### Timeout Issues
-Adjust timeout settings in the `[MCMP]` section:
+Adjust timeout settings in the `[[MCMP]]` section:
 - Increase `ConnectTimeoutSeconds` for slow network connections
 - Increase `ReadTimeoutSeconds` for high-latency networks
 - Increase `RequestTimeoutSeconds` for slow API responses

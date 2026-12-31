@@ -6,10 +6,6 @@
 
     <springProperty scope="context" name="springAppName" source="spring.application.name"/>
 
-    <!-- QRadar (Syslog UDP) -->
-    <springProperty scope="context" name="qradarHost" source="siem.qradar.host" defaultValue="localhost"/>
-    <springProperty scope="context" name="qradarPort" source="siem.qradar.port" defaultValue="514"/>
-
     <!-- Splunk (TCP TLS/SSL) -->
     <springProperty scope="context" name="splunkHost" source="siem.splunk.host" defaultValue="localhost"/>
     <springProperty scope="context" name="splunkPort" source="siem.splunk.port" defaultValue="6514"/>
@@ -114,15 +110,7 @@
             </encoder>
         </appender>
 
-        <!-- 2. QRadar via UDP Syslog -->
-        <appender name="SIEM_QRADAR_UDP" class="ch.qos.logback.classic.net.SyslogAppender">
-            <syslogHost>${qradarHost}</syslogHost>
-            <port>${qradarPort}</port>
-            <facility>USER</facility>
-            <suffixPattern>%replace(%msg){'[\r\n\t]', '_'}</suffixPattern>
-        </appender>
-
-        <!-- 3. Splunk via TCP mit SSL/TLS – identisches Syslog-Format wie QRadar -->
+        <!-- 2. Splunk via TCP mit SSL/TLS -->
         <appender name="SIEM_SPLUNK_TCP_SSL" class="net.logstash.logback.appender.LogstashTcpSocketAppender">
             <destination>${splunkHost}:${splunkPort}</destination>
             <ssl />
@@ -139,7 +127,6 @@
 
         <logger name="SIEM.CEF" level="INFO" additivity="false">
             <appender-ref ref="SIEM_FILE" />
-            <appender-ref ref="SIEM_QRADAR_UDP" />
             <appender-ref ref="SIEM_SPLUNK_TCP_SSL" />
         </logger>
 

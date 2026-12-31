@@ -1,5 +1,6 @@
 package de.muenchen.mcmp.job;
 
+import de.muenchen.mcmp.action.AwxTemplateType;
 import de.muenchen.mcmp.types.TaggingAction;
 
 import java.time.Instant;
@@ -30,7 +31,7 @@ public interface JobListBasic {
 
     Long getAwxTemplateId();
 
-    String getAwxTemplateType();
+    AwxTemplateType getAwxTemplateType();
 
     String getAwxVariables();
 
@@ -46,6 +47,8 @@ public interface JobListBasic {
 
     String getChangeStatus();
 
+    String getChangeCloseStatus();
+
     Instant getCreatedAt();
 
     String getDescription();
@@ -56,21 +59,9 @@ public interface JobListBasic {
 
     String getIp();
 
-    Boolean getQuickdiscovery();
-
-    String getQuickdiscoveryCiName();
-
-    String getQuickdiscoveryCiSysid();
-
-    String getQuickdiscoveryError();
-
-    Integer getQuickdiscoveryErrorCounter();
-
     String getQuickdiscoveryStatus();
 
     Long getServerId();
-
-    Boolean getServerInstallation();
 
     String getServerName();
 
@@ -78,13 +69,13 @@ public interface JobListBasic {
 
     String getStatus();
 
-    String getTaggingError();
-
     String getTaggingStatus();
 
     String getTitle();
 
     String getUserName();
+
+    String getUserDepartment();
 
     String getAwxJobErrorMessage();
 
@@ -105,6 +96,12 @@ public interface JobListBasic {
     Long getAwxJobDuration();
 
     String getAwxTemplateLink();
+
+    Integer getAwxMcmpLabelId();
+
+    String getAwxMcmpLabelName();
+
+    String getAwxMcmpLabelLink();
 
     TaggingAction getTaggingAction();
 }

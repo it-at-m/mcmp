@@ -3,423 +3,361 @@ package processor
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"log"
 	"net/url"
-	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	foreman2 "github.com/it-at-m/mcmp/mcmp-eai-common/pkg/client/foreman"
 	"github.com/it-at-m/mcmp/mcmp-eai-common/pkg/logging"
-	"github.com/it-at-m/mcmp/mcmp-eai-foreman/pkg/clients/foreman"
+	"github.com/it-at-m/mcmp/mcmp-eai-common/pkg/utils"
 )
 
-type (
-	// PatchnightInfo represents information about patchnight scheduling for a host.
-	// It contains the group assignment and start time for maintenance windows.
-	PatchnightInfo struct {
-		Group     string // Patchnight group identifier (e.g., "p4", "p1")
-		StartTime string // Formatted start time in HH:MM format (e.g., "02:00")
-	}
+// PatchnightInfo represents information about patchnight scheduling for a host.
+// It contains the group assignment and start time for maintenance windows.
+type PatchnightInfo struct {
+	Group     string // Patchnight group identifier (e.g., "p4", "p1")
+	StartTime string // Formatted start time in HH:MM format (e.g., "02:00")
+}
 
-	// ForemanClientInterface defines the contract for interacting with the Foreman API.
-	// This interface enables dependency injection and improves testability by allowing
-	// mock implementations during unit testing.
-	ForemanClientInterface interface {
-		// GetAllHostsWithContext retrieves all hosts from the Foreman API with context support.
-		// Returns a slice of foreman.Host objects containing basic host information.
-		GetAllHostsWithContext(ctx context.Context) ([]foreman.Host, error)
-
-		// GetHostWithContext retrieves detailed information for a specific host by ID.
-		// This method provides comprehensive host details including facts, interfaces, and collections.
-		GetHostWithContext(ctx context.Context, id string) (*foreman.Host, error)
-
-		// GetConfiguredParallelQueries returns the configured number of parallel API queries.
-		// This value is used to limit concurrent requests to the Foreman API.
-		GetConfiguredParallelQueries() int
-
-		// GetAPIEndpoint returns the configured base URL of the Foreman API
-		GetAPIEndpoint() string
-
-		// EnableDebug enables debug logging for the Foreman client operations.
-		EnableDebug()
-	}
-
-	// MCMPClientInterface defines the contract for sending data to the MCMP system.
-	// This interface abstracts the communication with the MCMP API endpoint.
-	MCMPClientInterface interface {
-		// SendForemanData sends processed Foreman data to the specified MCMP endpoint.
-		// The jsonData parameter contains the serialized host information.
-		SendForemanData(ctx context.Context, endpoint string, jsonData []byte) error
-	}
-
-	// ServiceProcessor is the main processing engine that orchestrates data flow
-	// between Foreman and MCMP systems. It handles concurrent processing, data transformation,
-	// and provides comprehensive logging capabilities.
-	ServiceProcessor struct {
-		*logging.DebugLogger                          // Embedded debug logger for detailed logging
-		foremanClients       []ForemanClientInterface // Foreman API client implementation
-		mcmpClient           MCMPClientInterface      // MCMP API client implementation
-		endpoint             string                   // MCMP endpoint URL for data transmission
-		debug                bool                     // Debug mode flag for verbose logging
-		foremanData          *ForemanData             // Processed and transformed host data
-	}
+const (
+	// requestTimeout bounds a single Foreman API request (listing and details).
+	requestTimeout = 60 * time.Second
+	// maxRetries is the number of retries for transient Foreman API errors.
+	maxRetries = 5
+	// retryDelay is the base delay between retries (exponential backoff).
+	retryDelay = 3 * time.Second
+	// hostRequestTimeout bounds the detail request for a single host. It is higher
+	// than requestTimeout because a detail response is considerably larger.
+	hostRequestTimeout = 2 * time.Minute
 )
 
 var (
-	patchnightPattern     = regexp.MustCompile(`^Patchnight_([^_]+)_(\d{4})$`)
-	mountpointPattern     = regexp.MustCompile(`^mountpoints::([^:]+)::(.+)$`)
-	partitionsPattern     = regexp.MustCompile(`^partitions::([^:]+)::(.+)$`)
+	// ErrUsernameRequired is reported for an enabled instance without a user.
+	ErrUsernameRequired = errors.New("Foreman username is required")
+	// ErrPasswordRequired is reported for an enabled instance without a password.
+	ErrPasswordRequired = errors.New("Foreman password is required")
+	// ErrApiEndpointRequired is reported for an enabled instance without an endpoint.
+	ErrApiEndpointRequired = errors.New("Foreman API endpoint is required")
+	// ErrNoActiveInstance is the last line of defence against an export without a
+	// single source. The runner normally filters earlier via foremanSources.IsEnabled.
+	ErrNoActiveInstance = errors.New("no active Foreman instance configured")
+
+	// patchnightPattern matches host collections named "Patchnight_<group>_<HHMM>".
+	patchnightPattern = regexp.MustCompile(`^Patchnight_([^_]+)_(\d{4})$`)
+	// mountpointPattern matches facts of the form "mountpoints::<path>::<field>".
+	mountpointPattern = regexp.MustCompile(`^mountpoints::([^:]+)::(.+)$`)
+	// partitionsPattern matches facts of the form "partitions::<path>::<field>".
+	partitionsPattern = regexp.MustCompile(`^partitions::([^:]+)::(.+)$`)
+	// logicalVolumesPattern matches facts of the form "logical_volumes::<name>::<field>".
 	logicalVolumesPattern = regexp.MustCompile(`^logical_volumes::([^:]+)::(.+)$`)
 
 	// virtWhoHostPrefix identifies hosts created by virt-who (case-insensitive).
+	// Those are hypervisor artifacts and not managed servers.
 	virtWhoHostPrefix = "virt-who-"
+
+	// twoCharEnvSuffixes lists the valid two character environment suffixes of the
+	// naming schema. They occupy two positions where the other environments use one.
+	twoCharEnvSuffixes = []string{"tl", "px", "kx"}
 )
 
-// NewServiceProcessor creates a new instance of ServiceProcessor with initialized clients.
-// The processor uses dependency injection for both Foreman and MCMP clients to improve testability.
-//
-// This constructor sets up all necessary components for processing Foreman host data:
-// - Initializes debug logging capabilities
-// - Configures client interfaces for external API communication
-// - Prepares internal data structures for host information storage
-//
-// Parameters:
-//   - foremanClient: Implementation of ForemanClientInterface for Foreman API access
-//   - debug: Boolean flag to enable/disable debug logging throughout processing
-//
-// Returns:
-//   - *ServiceProcessor: Fully initialized processor ready for data processing operations
-//
-// Example usage:
-//
-//	processor := NewServiceProcessor(foremanClients, true)
-//	err := processor.ProcessForemanHosts()
-//	if err != nil {
-//	    log.Fatal("Processing failed:", err)
-//	}
-func NewServiceProcessor(foremanClients []*foreman.Client, debug bool) *ServiceProcessor {
-	clients := make([]ForemanClientInterface, len(foremanClients))
-	for i, c := range foremanClients {
-		clients[i] = c
-	}
-	logger := logging.NewDebugLogger(nil)
-	if debug {
-		logger.EnableDebug()
-	}
-	return &ServiceProcessor{
-		DebugLogger:    logger,
-		foremanClients: clients,
-		debug:          debug,
-		foremanData:    &ForemanData{Hosts: []Host{}},
-	}
+// Config describes one Foreman instance. Every field carries an explicit mapstructure
+// tag so that a rename in Go cannot silently break existing TOML files.
+type Config struct {
+	Enabled         bool   `mapstructure:"Enabled"`
+	Username        string `mapstructure:"Username"`
+	Password        string `mapstructure:"Password"`
+	ApiEndpoint     string `mapstructure:"ApiEndpoint"`
+	ParallelQueries int    `mapstructure:"ParallelQueries"`
+
+	// InsecureSkipVerify disables TLS certificate verification for this instance.
+	// The zero value keeps verification enabled, so neither a missing nor a
+	// misspelled key can downgrade the connection.
+	InsecureSkipVerify bool `mapstructure:"InsecureSkipVerify"`
 }
 
-// ProcessForemanHosts orchestrates the complete workflow for processing Foreman host data.
-// This method implements a multi-stage pipeline with concurrent processing capabilities:
-//
-// Processing Pipeline:
-// 1. Retrieves the configured number of worker goroutines for parallel processing
-// 2. Fetches all hosts from the Foreman API using the configured client
-// 3. Sets up concurrent processing with worker goroutines for optimal performance
-// 4. Displays real-time progress information during processing (when debug enabled)
-// 5. Fetches detailed host information for each host using individual API calls
-// 6. Transforms raw Foreman host data into the standardized MCMP struct format
-// 7. Collects and aggregates all processed data into the internal data structure
-//
-// Concurrency Model:
-// - Uses a configurable number of worker goroutines for parallel host processing
-// - Implements channels for safe communication between goroutines
-// - Provides error isolation - individual host processing failures don't stop the entire process
-// - Progress tracking with real-time status updates
-//
-// Error Handling:
-// - Graceful degradation: processing continues even if individual hosts fail
-// - Comprehensive error collection and reporting
-// - Detailed logging of all processing steps and failures
-//
-// Returns:
-//   - error: nil on successful completion, detailed error message on critical failures
-//
-// Example usage:
-//
-//	processor := NewServiceProcessor(foremanClients, debug)
-//	err := processor.ProcessForemanHosts()
-//	if err != nil {
-//	    log.Printf("Processing completed with errors: %v", err)
-//	}
-//
-//	// Access processed data
-//	data := processor.GetForemanData()
-//	fmt.Printf("Successfully processed %d hosts", len(data.Hosts))
-func (sp *ServiceProcessor) ProcessForemanHosts(ctx context.Context) error {
-	sp.debugPrintf("Starting Foreman hosts processing...")
+// IsEnabled and Validate use value receivers so Config itself satisfies the runner's
+// source config contract on a plain []Config. Pointer receiver methods would not be
+// reachable through the generic filtering helpers.
+func (c Config) IsEnabled() bool { return c.Enabled }
 
-	// Store hosts per client to schedule workers correctly
-	clientHosts := make(map[ForemanClientInterface][]foreman.Host)
-	totalHostCount := 0
-
-	// Step 1: Retrieve all hosts from all Foreman APIs
-	for i, client := range sp.foremanClients {
-		sp.debugPrintf("Retrieving hosts from Foreman instance %d...", i+1)
-		hosts, err := client.GetAllHostsWithContext(ctx)
-		if err != nil {
-			return fmt.Errorf("failed to retrieve hosts from Foreman instance %d: %w", i+1, err)
-		}
-		originalCount := len(hosts)
-		hosts = filterVirtWhoHosts(hosts)
-		sp.debugPrintf("Filtered out %d virt-who hosts from Foreman instance %d", originalCount-len(hosts), i+1)
-		clientHosts[client] = hosts
-		totalHostCount += len(hosts)
-		sp.debugPrintf("Retrieved %d hosts from Foreman instance %d", len(hosts), i+1)
-	}
-
-	sp.debugPrintf("Total hosts to process: %d", totalHostCount)
-
-	if totalHostCount == 0 {
-		sp.debugPrintf("No hosts found in any Foreman instance.")
+func (c Config) Validate() error {
+	if !c.Enabled {
 		return nil
 	}
+	if strings.TrimSpace(c.Username) == "" {
+		return ErrUsernameRequired
+	}
+	if strings.TrimSpace(c.Password) == "" {
+		return ErrPasswordRequired
+	}
+	if strings.TrimSpace(c.ApiEndpoint) == "" {
+		return ErrApiEndpointRequired
+	}
+	return nil
+}
 
-	// Channels for results and errors
-	resultChannel := make(chan Host, totalHostCount)
-	errorChannel := make(chan error, totalHostCount)
+// instance bundles one configured Foreman instance with its client and the settings
+// derived from its configuration. The Config itself is not retained: endpoint and worker
+// count are copied into the client and into the fields below at construction time.
+type instance struct {
+	client  *foreman2.Client
+	name    string // host name of ApiEndpoint, written to Host.Source
+	workers int    // concurrent detail requests for this instance
+}
 
-	// WaitGroup to track all workers
-	var wg sync.WaitGroup
+// Processor aggregates the inventory of every enabled Foreman instance into the single
+// export document the MCMP import endpoint expects.
+type Processor struct {
+	instances []instance
+	logger    logging.Logger
+}
 
-	// Step 2: Start workers for each client
-	// We create separate worker pools for each client to respect their individual ParallelQueries limits
-	for client, hosts := range clientHosts {
-		maxWorkers := client.GetConfiguredParallelQueries()
+// NewProcessor creates one client per enabled instance. Disabled blocks are skipped
+// here as well, because the aggregate source config hands over the complete list.
+func NewProcessor(configs []Config, logger logging.Logger) (*Processor, error) {
+	if logger == nil {
+		logger = logging.NewNoOpLogger()
+	}
+
+	instances := make([]instance, 0, len(configs))
+	for i := range configs {
+		cfg := configs[i]
+		if !cfg.IsEnabled() {
+			logger.Debug("Skipping disabled Foreman instance",
+				logging.KeyIndex, i, logging.KeyEndpoint, cfg.ApiEndpoint)
+			continue
+		}
+
+		// A trailing slash would produce "//hosts" in the request URL.
+		cfg.ApiEndpoint = strings.TrimRight(strings.TrimSpace(cfg.ApiEndpoint), "/")
+
+		// The instance name attributes a host to its origin inside the aggregated
+		// document. It falls back to the full endpoint if the URL is not parsable.
+		name := cfg.ApiEndpoint
+		if u, err := url.Parse(cfg.ApiEndpoint); err == nil && u.Hostname() != "" {
+			name = u.Hostname()
+		}
+
+		client, err := foreman2.NewClient(foreman2.ClientConfig{
+			Username:           cfg.Username,
+			Password:           cfg.Password,
+			ApiEndpoint:        cfg.ApiEndpoint,
+			InsecureSkipVerify: cfg.InsecureSkipVerify,
+			RequestTimeout:     requestTimeout,
+			MaxRetries:         maxRetries,
+			RetryDelay:         retryDelay,
+		}, logger)
+		if err != nil {
+			return nil, fmt.Errorf("failed to create Foreman client for %s: %w", cfg.ApiEndpoint, err)
+		}
+
+		instances = append(instances, instance{
+			client:  client,
+			name:    name,
+			workers: utils.ClampConcurrency(cfg.ParallelQueries, foreman2.DefaultParallelQueries, foreman2.MaxParallelQueries),
+		})
+	}
+
+	if len(instances) == 0 {
+		return nil, ErrNoActiveInstance
+	}
+
+	return &Processor{instances: instances, logger: logger}, nil
+}
+
+// Fetch loads the inventory of every instance and returns the aggregated export
+// document. It is the fetcher handed to runner.NewJSONSource, so the shared runner
+// writes one file and delivers it to each configured MCMP backend.
+//
+// Two failure classes are handled differently on purpose:
+//
+//   - A failed inventory listing aborts the run. Continuing would deliver a document
+//     that silently lacks a whole Foreman instance, and downstream nobody could tell
+//     that apart from "this instance currently has no hosts".
+//   - A failed detail request only degrades the affected host: it is exported with the
+//     data from the listing and a warning is logged. Aborting the complete run because
+//     a single host is unreachable would be disproportionate.
+func (sp *Processor) Fetch(ctx context.Context) (*ForemanData, error) {
+	sp.logger.Info("Starting Foreman inventory discovery", "instances", len(sp.instances))
+
+	// The listing of all instances is collected first, because the total host count is
+	// needed to size the result channels and to log a meaningful summary.
+	perInstance := make([][]foreman2.Host, len(sp.instances))
+	total := 0
+	for i := range sp.instances {
+		inst := &sp.instances[i]
+
+		allHosts, err := inst.client.GetAllHostsWithContext(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("failed to retrieve hosts from %s: %w", inst.name, err)
+		}
+
+		hosts := filterVirtWhoHosts(allHosts)
+		sp.logger.Debug("Retrieved hosts",
+			logging.KeyEndpoint, inst.name,
+			"total", len(allHosts),
+			"virt_who_filtered", len(allHosts)-len(hosts))
+
+		perInstance[i] = hosts
+		total += len(hosts)
+	}
+
+	export := &ForemanData{Hosts: make([]Host, 0, total)}
+	if total == 0 {
+		sp.logger.Info("No hosts found in any Foreman instance")
+		return export, nil
+	}
+
+	sp.logger.Debug("Starting host workers", "total_hosts", total)
+
+	processedHosts, failed := sp.processInstances(ctx, perInstance, total)
+	export.Hosts = processedHosts
+
+	// The workers deliver in completion order and the fact extraction iterates over
+	// maps. Sorting here makes the exported JSON reproducible for an unchanged
+	// inventory, so a diff only shows real changes.
+	sortExportData(export)
+
+	if failed > 0 {
+		sp.logger.Warn("Some hosts could only be exported with inventory data",
+			"failed", failed, "hosts", len(processedHosts))
+	}
+
+	sp.logger.Info("Foreman inventory discovery completed",
+		"instances", len(sp.instances), "hosts", len(processedHosts))
+	return export, nil
+}
+
+// processInstances runs one worker pool per instance. A single shared pool would
+// distribute the hosts of all instances over one ParallelQueries budget and thereby
+// put the load of every instance onto the same number of connections, which is exactly
+// what the per-instance setting is meant to avoid.
+//
+// It returns the aggregated hosts and the number of hosts whose detail request failed
+// (those hosts are still part of the result, using the data from the listing).
+func (sp *Processor) processInstances(ctx context.Context, perInstance [][]foreman2.Host, total int) ([]Host, int) {
+	resultChan := make(chan Host, total)
+	failedChan := make(chan struct{}, total)
+
+	var waitGroup sync.WaitGroup
+	for i := range sp.instances {
+		hosts := perInstance[i]
 		if len(hosts) == 0 {
 			continue
 		}
 
-		sp.debugPrintf("Starting %d workers for a client with %d hosts", maxWorkers, len(hosts))
+		inst := &sp.instances[i]
 
-		// Channel specific for this client's workers
-		hostChannel := make(chan foreman.Host, len(hosts))
-
-		// Fill the channel
+		// The channel is buffered and filled up front, so the producer never blocks and
+		// no extra goroutine is required.
+		hostChan := make(chan foreman2.Host, len(hosts))
 		for _, host := range hosts {
-			hostChannel <- host
+			hostChan <- host
 		}
-		close(hostChannel)
+		close(hostChan)
 
-		// Start workers bound to this client
-		for i := 0; i < maxWorkers; i++ {
-			wg.Add(1)
-			go func(c ForemanClientInterface, hChan <-chan foreman.Host) {
-				defer wg.Done()
-				sp.processHostWorker(ctx, c, hChan, resultChannel, errorChannel)
-			}(client, hostChannel)
+		sp.logger.Debug("Starting host workers for instance",
+			logging.KeyEndpoint, inst.name, "workers", inst.workers, "hosts", len(hosts))
+
+		for w := 0; w < inst.workers; w++ {
+			waitGroup.Add(1)
+			go func(inst *instance, hChan <-chan foreman2.Host) {
+				defer waitGroup.Done()
+				for host := range hChan {
+					if ctx.Err() != nil {
+						// A cancellation is not a host failure; counting it would
+						// produce a misleading warning in the summary of a run that is
+						// being aborted anyway.
+						return
+					}
+					mcmpHost, ok := sp.processHost(ctx, inst, host)
+					if !ok {
+						failedChan <- struct{}{}
+					}
+					resultChan <- mcmpHost
+				}
+			}(inst, hostChan)
 		}
 	}
 
-	// Close result channels when all workers are done
 	go func() {
-		wg.Wait()
-		close(resultChannel)
-		close(errorChannel)
+		waitGroup.Wait()
+		close(resultChan)
+		close(failedChan)
 	}()
 
-	// Collect results with real-time progress tracking
-	var processedHosts []Host
-	var errors []error
-	processedCount := 0
-
-	sp.debugPrintf("Progress tracking:")
-	resultsOpen, errorsOpen := true, true
-	for resultsOpen || errorsOpen {
-		select {
-		case mcmpHost, ok := <-resultChannel:
-			if !ok {
-				resultsOpen = false
-				resultChannel = nil // Channel auf nil setzen, um select zu blockieren
-				continue
-			}
-			processedHosts = append(processedHosts, mcmpHost)
-			processedCount++
-			if sp.debug {
-				sp.printProgressUpdate(processedCount, totalHostCount)
-			}
-		case err, ok := <-errorChannel:
-			if !ok {
-				errorsOpen = false
-				errorChannel = nil // Channel auf nil setzen
-				continue
-			}
-			errors = append(errors, err)
-			processedCount++
-			if sp.debug {
-				sp.printProgressUpdate(processedCount, totalHostCount)
-			}
-		}
+	// The result order depends on the completion order of the workers, so it is not
+	// stable. Fetch sorts the aggregated document afterwards (sortExportData), which
+	// keeps this hot path free of an extra sort.
+	results := make([]Host, 0, total)
+	for mcmpHost := range resultChan {
+		results = append(results, mcmpHost)
 	}
 
-	sp.debugPrintf("\nProcessing completed successfully\n")
-	sp.debugPrintf("Successfully processed hosts: %d\n", len(processedHosts))
-	sp.debugPrintf("Processing errors encountered: %d\n", len(errors))
-
-	// Log any errors but continue processing
-	if len(errors) > 0 {
-		sp.debugPrintf("Encountered %d errors during processing:", len(errors))
-		for _, err := range errors {
-			sp.debugPrintf("Processing error: %v", err)
-		}
+	failed := 0
+	for range failedChan {
+		failed++
 	}
-
-	// Update internal data structure
-	sp.foremanData.Hosts = processedHosts
-
-	sp.debugPrintf("Processing summary: %d hosts processed successfully (with %d errors)", len(processedHosts), len(errors))
-	return nil
+	return results, failed
 }
 
-// printProgressUpdate displays real-time progress information during host processing.
-// This method provides visual feedback on processing status with percentage completion.
-//
-// Parameters:
-//   - processed: Number of hosts that have been processed so far
-//   - total: Total number of hosts to be processed
-//
-// Example usage:
-//
-//	sp.printProgressUpdate(50, 100) // Outputs: "Processed: 50/100 (50.0%)"
-func (sp *ServiceProcessor) printProgressUpdate(processed, total int) {
-	percentage := float64(processed) / float64(total) * 100
-	timestamp := time.Now().Format("15:04:05")
-	sp.debugPrintf("\rVerarbeitet: %d/%d (%.1f%%)", processed, total, percentage)
-	fmt.Printf("\r[%s] Verarbeitet: %d/%d (%.1f%%)\n", timestamp, processed, total, percentage)
+// processHost fetches the detailed record of a single host and transforms it.
+// ok is false when the detail request failed and the fallback data was used.
+func (sp *Processor) processHost(ctx context.Context, inst *instance, host foreman2.Host) (mcmpHost Host, ok bool) {
+	// Each request gets its own deadline so one hanging host cannot consume the budget
+	// of the whole run.
+	requestCtx, cancel := context.WithTimeout(ctx, hostRequestTimeout)
+	defer cancel()
+
+	detailedHost, err := inst.client.GetHostWithContext(requestCtx, strconv.Itoa(host.ID))
+	if err != nil {
+		sp.logger.Warn("Failed to load host details, using inventory data",
+			logging.KeyEndpoint, inst.name,
+			logging.KeyHostname, host.Name,
+			logging.KeyError, err)
+		detailedHost = &host
+		return sp.transformForemanHostToMCMP(detailedHost, inst.name), false
+	}
+	return sp.transformForemanHostToMCMP(detailedHost, inst.name), true
 }
 
-// processHostWorker is a worker goroutine that processes individual hosts concurrently.
-// This worker function runs in parallel with other workers to maximize throughput
-// while fetching detailed host information and transforming it to MCMP format.
-//
-// Worker Responsibilities:
-// - Processes hosts from the input channel until the channel is closed
-// - Fetches comprehensive host details using the Foreman API
-// - Transforms raw Foreman data into standardized MCMP format
-// - Handles individual host processing errors gracefully
-// - Sends results through appropriate channels for collection
-//
-// Parameters:
-//   - ctx: Context for request cancellation and timeout control
-//   - client: The specific Foreman client to use for fetching details
-//   - hostChannel: Input channel for receiving hosts to process
-//   - resultChannel: Output channel for successfully processed hosts
-//   - errorChannel: Output channel for processing errors
-//
-// The worker implements graceful error handling - if detailed host information
-// cannot be retrieved, it falls back to using basic host information and
-// reports the error without stopping processing.
-func (sp *ServiceProcessor) processHostWorker(ctx context.Context, client ForemanClientInterface, hostChan <-chan foreman.Host, resultChan chan<- Host, errorChan chan<- error) {
-	// Extract hostname from client endpoint
-	endpoint := client.GetAPIEndpoint()
-	foremanHostname := endpoint
-	if u, err := url.Parse(endpoint); err == nil {
-		foremanHostname = u.Hostname()
-	}
-
-	for host := range hostChan {
-		select {
-		case <-ctx.Done():
-			errorChan <- ctx.Err()
-			return
-		default:
-		}
-
-		sp.debugPrintf("Processing host: ID=%d, Name=%s", host.ID, host.Name)
-
-		// Erstelle separaten Context mit Timeout für jeden Request
-		requestCtx, cancel := context.WithTimeout(ctx, 2*time.Minute) // 2 Minuten pro Request
-
-		// Attempt to fetch comprehensive host information using host ID
-		detailedHost, err := client.GetHostWithContext(requestCtx, strconv.Itoa(host.ID))
-		cancel()
-
-		if err != nil {
-			log.Printf("Warning: Failed to get detailed information for host ID %d: %v", host.ID, err)
-			detailedHost = &host
-			// Optional: Trotzdem als Fehler melden ODER nur loggen, je nach Anforderung
-			errorChan <- fmt.Errorf("failed to get detailed info for host %d (%s) - using fallback: %w", host.ID, host.Name, err)
-		}
-		// Transform raw Foreman host data into standardized MCMP struct format
-		mcmpHost := sp.transformForemanHostToMCMP(detailedHost, foremanHostname)
-		sp.debugPrintf("Successfully processed and transformed host: %s", mcmpHost.Name)
-		resultChan <- mcmpHost
-	}
+// debugPrintf writes a debug line. Whether it is emitted is decided by the level of the
+// injected logger; the previous local debug flag is gone.
+func (sp *Processor) debugPrintf(format string, args ...interface{}) {
+	sp.logger.DebugPrintf(format, args...)
 }
 
-// transformForemanHostToMCMP transforms a Foreman host into the standardized MCMP host structure.
-// This method performs comprehensive data conversion, enrichment, and validation to ensure
-// all relevant host information is properly mapped and formatted for MCMP consumption.
+// transformForemanHostToMCMP transforms a Foreman host into the standardized MCMP host
+// structure. It covers four blocks:
 //
-// Transformation Process:
+//  1. Basic field mapping: identifiers, operating system, timestamps, hardware and
+//     network configuration.
+//  2. Interface transformation: every Foreman interface is copied with all of its
+//     network properties (IP, IPv6, MAC, FQDN, MTU, subnet).
+//  3. Facts extraction: FQDN and serial number, patchnight status, Tetration agent,
+//     database versions and SIDs, mountpoints, partitions and logical volumes.
+//  4. Enrichment: database and operating system type, patchnight schedule, repositories
+//     and the list of managed services.
 //
-// 1. Basic Field Mapping:
-//   - Standard host information (ID, Name, FQDN, IP addresses, MAC addresses)
-//   - Operating system details (Name, Family, Major version)
-//   - Timestamp information (CreatedAt, InitiatedAt, InstalledAt)
-//   - Hardware identification (UUID, Serial number, Architecture)
-//   - Network configuration (Subnet information, Compute resources)
+// The method is null-safe: a nil host yields an empty Host, and missing or wrongly
+// typed facts simply stay unset instead of aborting the run.
 //
-// 2. Network Interface Transformation:
-//   - Converts all network interfaces from Foreman format to MCMP format
-//   - Preserves all interface properties (IP, IPv6, MAC, FQDN, MTU, etc.)
-//   - Maintains interface metadata (Primary, Managed, Virtual status)
-//   - Handles interface-specific network configuration
-//
-// 3. Facts Extraction and Processing:
-//   - FQDN and serial number extraction from system facts
-//   - LHM patchnight status information (exit codes, exit messages)
-//   - Tetration security agent installation status
-//   - Database information (Oracle DB version, Oracle SID)
-//   - MySQL/MariaDB version information when database services are detected
-//   - System mountpoint information for NFS/CIFS filesystems
-//
-// 4. Advanced Data Processing and Enrichment:
-//   - Intelligent database and operating system type determination
-//   - Patchnight scheduling information extracted from host collections
-//   - Filesystem mountpoint analysis for network storage systems
-//   - System service and application detection
-//
-// Data Validation and Safety:
-// - Null-safe implementation that handles missing or invalid data gracefully
-// - Type conversion with error handling for all data transformations
-// - Default value assignment for missing optional fields
-// - Comprehensive logging of transformation steps and any issues encountered
-//
-// Parameters:
-//   - foremanHost: Pointer to foreman.Host containing comprehensive source data from Foreman API
-//
-// Returns:
-//   - mcmp.Host: Fully transformed, validated, and enriched host data ready for MCMP consumption
-//
-// Example transformation:
-//
-//	foremanHost := &foreman.Host{
-//	    ID: 123,
-//	    Name: "db-server-prod.example.com",
-//	    IP: "192.168.1.100",
-//	    // ... other fields
-//	}
-//	mcmpHost := processor.transformForemanHostToMCMP(foremanHost)
-//	// Result: mcmpHost contains all transformed data with proper type mappings
-//
-// The method is null-safe and returns an empty mcmp.Host structure if the input is nil.
-func (sp *ServiceProcessor) transformForemanHostToMCMP(foremanHost *foreman.Host, foremanHostname string) Host {
+// source identifies the Foreman instance the host was read from. The MCMP backend
+// receives all instances in one document and needs this value to attribute a host to
+// its origin.
+func (sp *Processor) transformForemanHostToMCMP(foremanHost *foreman2.Host, source string) Host {
 	if foremanHost == nil {
 		return Host{}
 	}
 
-	// Transform interfaces if they exist
+	// Transform interfaces if they exist.
 	var interfaces []Interface
 	if foremanHost.Interfaces != nil {
 		for _, networkInterface := range foremanHost.Interfaces {
@@ -447,11 +385,12 @@ func (sp *ServiceProcessor) transformForemanHostToMCMP(foremanHost *foreman.Host
 		}
 	}
 
-	// Create comprehensive MCMP host structure with all mapped data
+	// Create the comprehensive MCMP host structure with all mapped data.
 	var hostNamePtr *string
-	if foremanHostname != "" {
-		hostNamePtr = &foremanHostname
+	if source != "" {
+		hostNamePtr = &source
 	}
+
 	mcmpHost := Host{
 		ID:                        foremanHost.ID,
 		Name:                      foremanHost.Name,
@@ -480,7 +419,8 @@ func (sp *ServiceProcessor) transformForemanHostToMCMP(foremanHost *foreman.Host
 		Source:                    hostNamePtr,
 	}
 
-	// Apply advanced processing for database and OS type determination
+	// Apply advanced processing for database and OS type determination. The facts take
+	// precedence over the hostname schema inside determineDatabaseAndOSType.
 	sp.determineDatabaseAndOSType(&mcmpHost,
 		sp.extractBooleanValueFromFacts(foremanHost.Facts, "lhm_managed_postgresql"),
 		sp.extractBooleanValueFromFacts(foremanHost.Facts, "lhm_managed_mariadb"),
@@ -489,10 +429,11 @@ func (sp *ServiceProcessor) transformForemanHostToMCMP(foremanHost *foreman.Host
 		sp.extractBooleanValueFromFacts(foremanHost.Facts, "lhm_managed_oracledb"),
 	)
 
-	// Process patchnight scheduling information
+	// Process patchnight scheduling information.
 	sp.processPatchnightInformation(&mcmpHost, foremanHost)
 
-	// Extract database version information based on detected database types
+	// Extract database version information based on the detected database types. This
+	// must run after the type determination, otherwise the flags would still be false.
 	if mcmpHost.MysqlDB {
 		mcmpHost.MysqlDBVersion = sp.extractStringValueFromFacts(foremanHost.Facts, "mysql_version")
 	}
@@ -505,186 +446,40 @@ func (sp *ServiceProcessor) transformForemanHostToMCMP(foremanHost *foreman.Host
 		mcmpHost.OracleSIDs = sp.extractStringArrayValueFromFacts(foremanHost.Facts, "lhm_ora_sid_list", ",")
 	}
 
-	// Extract filesystem mountpoint information
+	// Extract filesystem information.
 	mcmpHost.Mountpoints = sp.extractMountpointsFromFacts(foremanHost.Facts)
 	mcmpHost.Partitions = sp.extractPartitionsFromFacts(foremanHost.Facts)
 	mcmpHost.LogicalVolumes = sp.extractLogicalVolumesFromFacts(foremanHost.Facts)
 
-	// Extract repositories information
+	// Extract repository information.
 	mcmpHost.Repositories = sp.extractRepositoriesFromFacts(foremanHost.Facts)
 
-	// Extract lhm_managed_ facts that are true
+	// Extract all lhm_managed_ facts that are true.
 	mcmpHost.LhmManaged = sp.extractLhmManagedFromFacts(foremanHost.Facts)
 
 	return mcmpHost
 }
 
-// GetForemanData provides access to the processed Foreman data structure.
-// This method returns a pointer to the internal data structure containing
-// all transformed host information ready for export or inspection.
+// determineDatabaseAndOSType analyzes the hostname and several Foreman facts to
+// determine the database type and operating system of a host.
 //
-// Use Cases:
-// - Data inspection and validation after processing
-// - Custom export implementations
-// - Integration with other systems
-// - Testing and debugging
+// Stage 1 - hostname schema: .*[da|dm|db|dp|dy|ds|wi][c|d|k|p|s|tl][0-9][0-9][0-9]
+//   - da = MariaDB, dm = MongoDB, db = Oracle, dp = PostgreSQL, dy = MySQL
+//   - ds = MSSQL (always Windows), wi = Windows without a specific database
+//   - la/lm/lp/ly are treated as the respective Linux variants
 //
-// Returns:
-//   - *mcmp.ForemanData: Pointer to the processed and transformed Foreman data
+// Stage 2 - operating system: wi* and ds* are Windows, everything else is Linux.
+// The Suse family additionally marks the host as an Adabas database.
 //
-// Example usage:
-//
-//	data := processor.GetForemanData()
-//	fmt.Printf("Processed %d hosts", len(data.Hosts))
-//	for _, host := range data.Hosts {
-//	    fmt.Printf("Host: %s, IP: %s", host.Name, host.IP)
-//	}
-func (sp *ServiceProcessor) GetForemanData() *ForemanData {
-	return sp.foremanData
-}
-
-// ExportForemanDataAsJSON exports all processed data as a formatted JSON string.
-// The generated JSON is properly indented for human readability and can be used
-// for API integration, file exports, or debugging purposes.
-//
-// JSON Formatting:
-// - Pretty-printed with proper indentation for readability
-// - Standard JSON format compatible with all JSON parsers
-// - Includes all processed host data with complete field mapping
-// - Proper handling of nested structures (interfaces, mountpoints, etc.)
-//
-// Returns:
-//   - string: Complete JSON representation of all processed data
-//   - error: nil on success, or detailed error if JSON serialization fails
-//
-// Example usage:
-//
-//	jsonString, err := processor.ExportForemanDataAsJSON(ctx)
-//	if err != nil {
-//	    log.Printf("Failed to export JSON: %v", err)
-//	    return
-//	}
-//	fmt.Println("Exported JSON:", jsonString)
-//
-//	// Use for API calls
-//	response, err := http.Post(apiURL, "application/json", strings.NewReader(jsonString))
-func (sp *ServiceProcessor) ExportForemanDataAsJSON(ctx context.Context) (string, error) {
-	if sp.foremanData == nil {
-		err := sp.ProcessForemanHosts(ctx)
-		if err != nil {
-			return "", fmt.Errorf("error during processing: %w", err)
-		}
-	}
-	jsonData, err := json.MarshalIndent(sp.foremanData, "", "  ")
-	if err != nil {
-		return "", fmt.Errorf("error during JSON marshal: %w", err)
-	}
-	return string(jsonData), nil
-}
-
-// ExportForemanDataToFile exports all processed data to a JSON file on the filesystem.
-// This method is designed for data persistence, backup operations, or integration
-// with external systems that consume JSON files.
-//
-// File Operations:
-// - Creates or overwrites the specified file
-// - Sets appropriate file permissions (owner read/write, group/others read-only)
-// - Handles all filesystem errors gracefully
-// - Provides comprehensive error reporting
-//
-// Parameters:
-//   - filename: Complete path and filename for the output file (e.g., "/tmp/foreman-data.json")
-//
-// Returns:
-//   - error: nil on successful file creation, detailed error on any failure
-//
-// Example usage:
-//
-//	err := processor.ExportForemanDataToFile(ctx, "/tmp/foreman-export.json")
-//	if err != nil {
-//	    log.Printf("Failed to export to file: %v", err)
-//	    return
-//	}
-//	log.Println("Data successfully exported to file")
-//
-//	// For backup operations
-//	timestamp := time.Now().Format("20060102-150405")
-//	backupFile := fmt.Sprintf("/backups/foreman-data-%s.json", timestamp)
-//	err = processor.ExportForemanDataToFile(ctx, backupFile)
-func (sp *ServiceProcessor) ExportForemanDataToFile(ctx context.Context, filename string) error {
-	// Generate JSON representation of the data
-	jsonString, err := sp.ExportForemanDataAsJSON(ctx)
-	if err != nil {
-		return fmt.Errorf("error creating JSON: %w", err)
-	}
-
-	// Write JSON data to file with appropriate permissions (owner read/write, group/others read)
-	err = os.WriteFile(filename, []byte(jsonString), 0o644)
-	if err != nil {
-		return fmt.Errorf("error writing file %s: %w", filename, err)
-	}
-
-	sp.debugPrintf("Foreman data successfully exported to file %s", filename)
-	return nil
-}
-
-// debugPrintf prints debug messages if debug mode is enabled
-func (sp *ServiceProcessor) debugPrintf(format string, args ...interface{}) {
-	if sp.debug {
-		sp.DebugPrintf(format+"\n", args...)
-	}
-}
-
-// determineDatabaseAndOSType analyzes the hostname and various Foreman facts
-// to determine the database type and operating system for a host.
-//
-// The method uses a multi-stage analysis approach:
-//
-//  1. Hostname-based analysis (naming schema):
-//     Pattern: .*[da|dm|db|dp|dy|ds|wi][c|d|k|p|s|tl][0-9][0-9][0-9]
-//     - da = MariaDB
-//     - dm = MongoDB
-//     - db = Oracle DB
-//     - dp = PostgreSQL DB
-//     - dy = MySQL DB
-//     - ds = MSSQL DB (automatically Windows)
-//     - wi = Windows (no specific database type)
-//
-// 2. Operating system determination:
-//
-//   - wi* or ds* = Windows Server
-//
-//   - all others = Linux Server
-//
-//   - Suse family = additional AdabasDB
-//
-//     3. Foreman Facts override:
-//     The following facts can override the hostname-based analysis:
-//
-//   - lhm_managed_postgresql → PostgresDB = true
-//
-//   - lhm_managed_mariadb → MariaDB = true
-//
-//   - lhm_managed_mysql → MysqlDB = true
-//
-//   - lhm_managed_mongodb → MongoDB = true
-//
-// Parameters:
-//   - host: Pointer to mcmp.Host struct that will be updated
-//   - factLhmManagedPostgresql: Foreman fact for PostgreSQL management
-//   - factLhmManagedMariaDB: Foreman fact for MariaDB management
-//   - factLhmManagedMySQLDB: Foreman fact for MySQL management
-//   - factLhmManagedMongoDB: Foreman fact for MongoDB management
-//   - factLhmManagedOracleDB: Foreman fact for OracleDB management
-//
-// The function sets the corresponding boolean fields in the Host struct.
-// For unknown schemas, Linux = true is set as default.
-func (sp *ServiceProcessor) determineDatabaseAndOSType(host *Host, factLhmManagedPostgresql bool, factLhmManagedMariaDB bool, factLhmManagedMySQLDB bool, factLhmManagedMongoDB bool, factLhmManagedOracleDB bool) {
+// Stage 3 - facts override: the lhm_managed_* facts set the matching database flag
+// regardless of the hostname. Hosts whose name does not follow the schema default to
+// Linux, which is the common case in this environment.
+func (sp *Processor) determineDatabaseAndOSType(host *Host, factLhmManagedPostgresql bool, factLhmManagedMariaDB bool, factLhmManagedMySQLDB bool, factLhmManagedMongoDB bool, factLhmManagedOracleDB bool) {
 	if host == nil || host.Name == "" {
 		return
 	}
 
-	// Extract hostname from Name (everything before the first dot)
+	// Extract the hostname from Name (everything before the first dot).
 	hostname := host.Name
 	if dotIndex := strings.Index(host.Name, "."); dotIndex != -1 {
 		hostname = host.Name[:dotIndex]
@@ -717,87 +512,72 @@ func (sp *ServiceProcessor) determineDatabaseAndOSType(host *Host, factLhmManage
 		sp.debugPrintf("Fact lhm_managed_oracledb == true -> Set OracleDB=true for host %s", hostname)
 	}
 
-	// Search for naming schema pattern from the end
-	// Pattern: [da|dm|db|dp|dy|ds|wi][c|d|k|p|s|tl][0-9][0-9][0-9]
+	// Search for the naming schema from the end of the hostname.
 	if !sp.matchesNamingSchema(hostname) {
 		sp.debugPrintf("Hostname %s does not match naming schema", hostname)
-		// Default:  Linux for unknown schemas
+		// Default: Linux for unknown schemas.
 		host.Linux = true
 		return
 	}
 
-	// Extract the schema components
+	// Extract the schema components.
 	dbPrefix, envSuffix := sp.extractSchemaComponents(hostname)
 
 	if dbPrefix == "" {
 		sp.debugPrintf("No valid database prefix found for hostname %s", hostname)
-		// Default: Linux for unknown schemas
+		// Default: Linux for unknown schemas.
 		host.Linux = true
 		return
 	}
 
 	sp.debugPrintf("Detected schema for host %s: db_prefix=%s, env=%s", hostname, dbPrefix, envSuffix)
 
-	// Set operating system based on prefix
+	// Set the operating system based on the prefix.
 	switch dbPrefix {
 	case "wi":
-		// Windows Server (no specific database type)
+		// Windows Server without a specific database type.
 		host.Windows = true
 		sp.debugPrintf("Set Windows=true for host %s", hostname)
 	case "ds":
-		// MSSQL Server is always Windows
+		// MSSQL Server is always Windows.
 		host.Windows = true
 		host.MssqlDB = true
 		sp.debugPrintf("Set Windows=true and MssqlDB=true for host %s", hostname)
 	default:
-		// All other prefixes are Linux Server
+		// All other prefixes are Linux servers.
 		host.Linux = true
 		sp.debugPrintf("Set Linux=true for host %s", hostname)
 
-		// Set the corresponding database fields
 		switch dbPrefix {
-		case "da":
-			host.MariaDB = true
-			sp.debugPrintf("Set MariaDB=true for host %s", hostname)
-		case "la":
+		case "da", "la":
 			host.MariaDB = true
 			sp.debugPrintf("Set MariaDB=true for host %s", hostname)
 		case "db":
 			host.OracleDB = true
 			sp.debugPrintf("Set OracleDB=true for host %s", hostname)
-		case "dm":
+		case "dm", "lm":
 			host.MongoDB = true
 			sp.debugPrintf("Set MongoDB=true for host %s", hostname)
-		case "lm":
-			host.MongoDB = true
-			sp.debugPrintf("Set MongoDB=true for host %s", hostname)
-		case "dp":
+		case "dp", "lp":
 			host.PostgresDB = true
 			sp.debugPrintf("Set PostgresDB=true for host %s", hostname)
-		case "lp":
-			host.PostgresDB = true
-			sp.debugPrintf("Set PostgresDB=true for host %s", hostname)
-		case "dy":
-			host.MysqlDB = true
-			sp.debugPrintf("Set MysqlDB=true for host %s", hostname)
-		case "ly":
+		case "dy", "ly":
 			host.MysqlDB = true
 			sp.debugPrintf("Set MysqlDB=true for host %s", hostname)
 		default:
 			sp.debugPrintf("Unknown database prefix '%s' for host %s", dbPrefix, hostname)
 		}
-
 	}
 }
 
-// matchesNamingSchema checks if the hostname matches the defined naming schema
-// Pattern: .*[da|dm|db|dp|dy|ds|wi][c|d|k|p|s|tl][0-9][0-9][0-9]
-func (sp *ServiceProcessor) matchesNamingSchema(hostname string) bool {
-	if len(hostname) < 6 { // Minimum length for the schema
+// matchesNamingSchema checks the end of the hostname against the naming schema
+// .*[da|dm|db|dp|dy|ds|wi][c|d|k|p|s|tl|px|kx][0-9][0-9][0-9].
+func (sp *Processor) matchesNamingSchema(hostname string) bool {
+	if len(hostname) < 6 { // Minimum length of the schema.
 		return false
 	}
 
-	// Check the last 3 characters for numbers
+	// The last three characters must be digits.
 	suffix := hostname[len(hostname)-3:]
 	for _, char := range suffix {
 		if char < '0' || char > '9' {
@@ -805,58 +585,48 @@ func (sp *ServiceProcessor) matchesNamingSchema(hostname string) bool {
 		}
 	}
 
-	// Check environment suffix (before the 3 numbers)
-	if len(hostname) < 4 {
-		return false
-	}
-
-	// For "tl" environment (2-digit)
-	if len(hostname) >= 5 {
+	// For the two character environments ("tl", "px", "kx").
+	if len(hostname) >= 7 {
 		envSuffix := hostname[len(hostname)-5 : len(hostname)-3]
-		if envSuffix == "tl" {
+		if isTwoCharEnvSuffix(envSuffix) {
 			return sp.isValidPrefix(hostname[len(hostname)-7 : len(hostname)-5])
 		}
 	}
 
-	// For single-digit environment suffixes
+	// For the single character environment suffixes.
 	envChar := string(hostname[len(hostname)-4])
 	validEnvSuffixes := []string{"c", "d", "k", "p", "s", "t"}
-	for _, validSuffix := range validEnvSuffixes {
-		if envChar == validSuffix {
-			return sp.isValidPrefix(hostname[len(hostname)-6 : len(hostname)-4])
-		}
+	if slices.Contains(validEnvSuffixes, envChar) {
+		return sp.isValidPrefix(hostname[len(hostname)-6 : len(hostname)-4])
 	}
 
 	return false
 }
 
-// extractSchemaComponents extracts database prefix and environment suffix from the hostname
-func (sp *ServiceProcessor) extractSchemaComponents(hostname string) (string, string) {
+func (sp *Processor) extractSchemaComponents(hostname string) (string, string) {
 	if len(hostname) < 6 {
 		return "", ""
 	}
 
-	// Check first for "tl" (2-digit environment)
+	// Check for the two character environments ("tl", "px", "kx") first.
 	if len(hostname) >= 7 {
-		potentialTL := hostname[len(hostname)-5 : len(hostname)-3]
-		if potentialTL == "tl" {
+		envSuffix := hostname[len(hostname)-5 : len(hostname)-3]
+		if isTwoCharEnvSuffix(envSuffix) {
 			dbPrefix := hostname[len(hostname)-7 : len(hostname)-5]
 			if sp.isValidPrefix(dbPrefix) {
-				return dbPrefix, "tl"
+				return dbPrefix, envSuffix
 			}
 		}
 	}
 
-	// Check single-digit environment suffixes
-	if len(hostname) >= 6 {
-		envChar := string(hostname[len(hostname)-4])
-		validEnvSuffixes := []string{"c", "d", "k", "p", "s", "t"}
-		for _, validSuffix := range validEnvSuffixes {
-			if envChar == validSuffix {
-				dbPrefix := hostname[len(hostname)-6 : len(hostname)-4]
-				if sp.isValidPrefix(dbPrefix) {
-					return dbPrefix, envChar
-				}
+	// Check the single character environment suffixes.
+	envChar := string(hostname[len(hostname)-4])
+	validEnvSuffixes := []string{"c", "d", "k", "p", "s", "t"}
+	for _, validSuffix := range validEnvSuffixes {
+		if envChar == validSuffix {
+			dbPrefix := hostname[len(hostname)-6 : len(hostname)-4]
+			if sp.isValidPrefix(dbPrefix) {
+				return dbPrefix, envChar
 			}
 		}
 	}
@@ -864,20 +634,21 @@ func (sp *ServiceProcessor) extractSchemaComponents(hostname string) (string, st
 	return "", ""
 }
 
-// isValidPrefix checks if the given prefix is a valid database/system prefix
-func (sp *ServiceProcessor) isValidPrefix(prefix string) bool {
+// isValidPrefix reports whether prefix is a known database or system prefix.
+func (sp *Processor) isValidPrefix(prefix string) bool {
 	validPrefixes := []string{"da", "dm", "db", "dp", "dy", "ds", "wi", "la", "lm", "lp", "ly"}
-	for _, validPrefix := range validPrefixes {
-		if prefix == validPrefix {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(validPrefixes, prefix)
 }
 
-// extractStringValueFromFacts extracts a string value from the Facts map by key
-// Returns a pointer to the string if found and valid, nil otherwise
-func (sp *ServiceProcessor) extractStringValueFromFacts(facts map[string]interface{}, key string) *string {
+// isTwoCharEnvSuffix reports whether suffix is a known two character environment suffix
+// of the naming schema.
+func isTwoCharEnvSuffix(suffix string) bool {
+	return slices.Contains(twoCharEnvSuffixes, suffix)
+}
+
+// extractStringValueFromFacts returns a pointer to the string value of the given fact,
+// or nil if the fact is missing, not a string or the map itself is nil.
+func (sp *Processor) extractStringValueFromFacts(facts map[string]interface{}, key string) *string {
 	if facts == nil {
 		return nil
 	}
@@ -891,36 +662,12 @@ func (sp *ServiceProcessor) extractStringValueFromFacts(facts map[string]interfa
 	return nil
 }
 
-// extractStringArrayValueFromFacts extracts a string value from the Facts map by key,
-// splits it by the given separator, trims whitespace from every element and returns
-// the remaining values as a slice of strings.
+// extractStringArrayValueFromFacts splits the string value of a fact into a slice.
 //
-// The method behaves like extractStringValueFromFacts regarding lookup and type
-// checking, but returns a slice instead of a single string:
-// - Missing facts map, missing key, non-string value or empty string -> nil
-// - The value is split by the separator (default: ",")
-// - Every element is trimmed via strings.TrimSpace
-// - Elements that are empty after trimming are skipped
-//
-// Parameters:
-//   - facts: Map of fact names to fact values from Foreman host
-//   - key: The fact name to extract
-//   - separator: Optional separator; if omitted or empty, "," is used
-//
-// Returns:
-//   - []string: Slice with the trimmed values, nil if the fact is missing or invalid
-//
-// Example usage:
-//
-//	facts := map[string]interface{}{
-//	    "lhm_ora_sid_list": "SID1, SID2 ,  ,SID3",
-//	}
-//	sids := sp.extractStringArrayValueFromFacts(facts, "lhm_ora_sid_list")
-//	// Returns []string{"SID1", "SID2", "SID3"}
-//
-//	sids = sp.extractStringArrayValueFromFacts(facts, "lhm_ora_sid_list", ";")
-//	// Returns []string{"SID1, SID2 ,  ,SID3"}
-func (sp *ServiceProcessor) extractStringArrayValueFromFacts(facts map[string]interface{}, key string, separator ...string) []string {
+//   - A missing map, a missing key, a non-string value or an empty string yield nil.
+//   - The value is split by the separator; "," is used when none is given.
+//   - Every element is trimmed and empty elements are dropped.
+func (sp *Processor) extractStringArrayValueFromFacts(facts map[string]interface{}, key string, separator ...string) []string {
 	if facts == nil {
 		return nil
 	}
@@ -957,9 +704,9 @@ func (sp *ServiceProcessor) extractStringArrayValueFromFacts(facts map[string]in
 	return values
 }
 
-// extractRepositoriesFromFacts extracts the repositories list from Foreman facts.
-// The repositories fact is expected to be a JSON-encoded string array.
-func (sp *ServiceProcessor) extractRepositoriesFromFacts(facts map[string]interface{}) []string {
+// extractRepositoriesFromFacts extracts the repository list from the facts. The fact is
+// expected to be a JSON encoded string array; the result is sorted case-insensitively.
+func (sp *Processor) extractRepositoriesFromFacts(facts map[string]interface{}) []string {
 	if facts == nil {
 		return nil
 	}
@@ -987,8 +734,10 @@ func (sp *ServiceProcessor) extractRepositoriesFromFacts(facts map[string]interf
 	return repositories
 }
 
-// extractLhmManagedFromFacts extracts all facts starting with "lhm_managed_" that have the value true, sorted alphabetically.
-func (sp *ServiceProcessor) extractLhmManagedFromFacts(facts map[string]interface{}) []string {
+// extractLhmManagedFromFacts returns all lhm_managed_ facts that are true, sorted
+// alphabetically. The fact names themselves are kept, because the consuming side
+// expects the original keys.
+func (sp *Processor) extractLhmManagedFromFacts(facts map[string]interface{}) []string {
 	if facts == nil {
 		return nil
 	}
@@ -1009,55 +758,19 @@ func (sp *ServiceProcessor) extractLhmManagedFromFacts(facts map[string]interfac
 	return managed
 }
 
-// extractBooleanValueFromFacts extracts a boolean value from Foreman host facts.
-// This utility method provides safe access to boolean fact values with comprehensive
-// type checking and conversion from various common representations.
+// extractBooleanValueFromFacts extracts a boolean fact with a tolerant conversion:
 //
-// Boolean Conversion Logic:
-// - Direct boolean values: returned as-is
-// - String values: "true", "1", "yes", "on" (case-insensitive) -> true
-// - String values: "false", "0", "no", "off" (case-insensitive) -> false
-// - Numeric values: 0 -> false, non-zero -> true
-// - Other types: false (with debug logging)
-//
-// Safety Features:
-// - Null pointer protection for facts map
-// - Type assertion with comprehensive fallback conversion
-// - Graceful handling of unexpected data types
-// - Detailed logging for debugging conversion issues
-//
-// Parameters:
-//   - facts: Map of fact names to fact values from Foreman host
-//   - key: The fact name to extract
-//
-// Returns:
-//   - bool: Extracted boolean value, false if fact not found or invalid
-//
-// Example usage:
-//
-//	facts := map[string]interface{}{
-//	    "is_virtual": true,
-//	    "enabled": "yes",
-//	    "count": 1,
-//	    "disabled": "false",
-//	}
-//	isVirtual := sp.extractBooleanValueFromFacts(facts, "is_virtual") // Returns true
-//	enabled := sp.extractBooleanValueFromFacts(facts, "enabled")     // Returns true
-//	hasCount := sp.extractBooleanValueFromFacts(facts, "count")      // Returns true
-//	missing := sp.extractBooleanValueFromFacts(facts, "missing")     // Returns false
-
-func (sp *ServiceProcessor) extractBooleanValueFromFacts(facts map[string]interface{}, key string) bool {
+//   - bool is returned as-is
+//   - "true", "1", "yes", "on" (case-insensitive) are true
+//   - numbers are true when non-zero
+//   - everything else, including a missing fact, is false
+func (sp *Processor) extractBooleanValueFromFacts(facts map[string]interface{}, key string) bool {
 	if facts == nil {
 		return false
 	}
 
 	value, exists := facts[key]
-	if !exists {
-		return false
-	}
-
-	// Handle nil values
-	if value == nil {
+	if !exists || value == nil {
 		return false
 	}
 
@@ -1081,114 +794,85 @@ func (sp *ServiceProcessor) extractBooleanValueFromFacts(facts map[string]interf
 	}
 }
 
-// processPatchnightInformation processes the patchnight information for a host
-// and sets the corresponding fields in the MCMP host structure.
-//
-// This function should be called in the transformForemanHostToMCMP method.
-//
-// Parameters:
-//   - mcmpHost: Pointer to mcmp.Host structure that will be updated
-//   - foremanHost: Pointer to foreman.Host structure with the source data
-func (sp *ServiceProcessor) processPatchnightInformation(mcmpHost *Host, foremanHost *foreman.Host) {
-	patchnightInfo, err := sp.extractPatchnightInfoFromHostCollections(foremanHost.HostCollections)
-	if err != nil {
-		sp.debugPrintf("Error extracting patchnight info for host %s: %v", foremanHost.Name, err)
+// processPatchnightInformation extracts the patchnight group and start time of a host
+// from its host collections and stores them in the MCMP host.
+func (sp *Processor) processPatchnightInformation(mcmpHost *Host, foremanHost *foreman2.Host) {
+	patchnightInfo := sp.extractPatchnightInfoFromHostCollections(foremanHost.HostCollections)
+	if patchnightInfo == nil {
+		sp.debugPrintf("No patchnight info found for host %s", foremanHost.Name)
 		return
 	}
 
-	if patchnightInfo != nil {
-		mcmpHost.PatchnightGroup = &patchnightInfo.Group
-		mcmpHost.PatchnightStartTime = &patchnightInfo.StartTime
-		sp.debugPrintf("Set patchnight info for host %s: Group=%s, StartTime=%s",
-			foremanHost.Name, patchnightInfo.Group, patchnightInfo.StartTime)
-	} else {
-		sp.debugPrintf("No patchnight info found for host %s", foremanHost.Name)
-	}
+	mcmpHost.PatchnightGroup = &patchnightInfo.Group
+	mcmpHost.PatchnightStartTime = &patchnightInfo.StartTime
+	sp.debugPrintf("Set patchnight info for host %s: Group=%s, StartTime=%s",
+		foremanHost.Name, patchnightInfo.Group, patchnightInfo.StartTime)
 }
 
-// extractPatchnightInfoFromHostCollections analyzes the host collections of a host
-// and extracts patchnight group and start time from the name.
+// extractPatchnightInfoFromHostCollections searches the host collections for a name of
+// the form "Patchnight_<group>_<HHMM>" and returns the parsed information, or nil when
+// no matching collection exists.
 //
-// The function searches for host collections with names in the format "Patchnight_<group>_<time>",
-// where:
-// - <group> is the group identifier (e.g., "p4")
-// - <time> is the four-digit start time (e.g., "0200")
-//
-// Parameters:
-//   - hostCollections: Array of foreman.HostCollection structures
-//
-// Returns:
-//   - *PatchnightInfo: Extracted information or nil if none found
-//   - error: Error during processing
-func (sp *ServiceProcessor) extractPatchnightInfoFromHostCollections(hostCollections []foreman.HostCollection) (*PatchnightInfo, error) {
+// It deliberately returns no error: a collection that does not match (or carries an
+// invalid time) is skipped, not reported - a host simply has no patchnight in that case.
+func (sp *Processor) extractPatchnightInfoFromHostCollections(hostCollections []foreman2.HostCollection) *PatchnightInfo {
 	if len(hostCollections) == 0 {
 		sp.debugPrintf("No host collections found")
-		return nil, nil
+		return nil
 	}
 
 	for _, collection := range hostCollections {
 		sp.debugPrintf("Analyzing host collection: %s", collection.Name)
 
-		// Check if the name matches the Patchnight pattern
 		matches := patchnightPattern.FindStringSubmatch(collection.Name)
-		if len(matches) == 3 {
-			group := matches[1]
-			timeStr := matches[2]
-
-			// Convert time from "0200" to "02:00"
-			formattedTime, err := sp.formatPatchnightTime(timeStr)
-			if err != nil {
-				sp.debugPrintf("Failed to format time %s: %v", timeStr, err)
-				continue
-			}
-
-			patchnightInfo := &PatchnightInfo{
-				Group:     group,
-				StartTime: formattedTime,
-			}
-
-			sp.debugPrintf("Found Patchnight info - Group: %s, StartTime: %s",
-				patchnightInfo.Group, patchnightInfo.StartTime)
-
-			return patchnightInfo, nil
+		if len(matches) != 3 {
+			continue
 		}
+
+		group := matches[1]
+		timeStr := matches[2]
+
+		// Convert "0200" into "02:00".
+		formattedTime, err := sp.formatPatchnightTime(timeStr)
+		if err != nil {
+			sp.debugPrintf("Failed to format time %s: %v", timeStr, err)
+			continue
+		}
+
+		patchnightInfo := &PatchnightInfo{
+			Group:     group,
+			StartTime: formattedTime,
+		}
+
+		sp.debugPrintf("Found Patchnight info - Group: %s, StartTime: %s",
+			patchnightInfo.Group, patchnightInfo.StartTime)
+
+		return patchnightInfo
 	}
 
 	sp.debugPrintf("No Patchnight collection found in %d host collections", len(hostCollections))
-	return nil, nil
+	return nil
 }
 
-// formatPatchnightTime converts a 4-digit time specification (e.g., "0200")
-// to the format "HH:MM" (e.g., "02:00")
-//
-// Parameters:
-//   - timeStr: 4-digit time specification (e.g., "0200", "1530")
-//
-// Returns:
-//   - string: Formatted time in "HH:MM" format
-//   - error: Error if the format is invalid
-func (sp *ServiceProcessor) formatPatchnightTime(timeStr string) (string, error) {
+// formatPatchnightTime converts a four digit time specification (e.g. "0200") into
+// "HH:MM" (e.g. "02:00") and validates the ranges.
+func (sp *Processor) formatPatchnightTime(timeStr string) (string, error) {
 	if len(timeStr) != 4 {
 		return "", fmt.Errorf("invalid time format: expected 4 digits, got %d", len(timeStr))
 	}
 
-	// Validate that all characters are digits
 	for _, char := range timeStr {
 		if char < '0' || char > '9' {
 			return "", fmt.Errorf("invalid time format: non-digit character found in %s", timeStr)
 		}
 	}
 
-	// Extract hours and minutes
 	hours := timeStr[:2]
 	minutes := timeStr[2:]
 
-	// Validate hours (00-23)
 	if hours > "23" {
 		return "", fmt.Errorf("invalid hours: %s (must be 00-23)", hours)
 	}
-
-	// Validate minutes (00-59)
 	if minutes > "59" {
 		return "", fmt.Errorf("invalid minutes: %s (must be 00-59)", minutes)
 	}
@@ -1199,15 +883,9 @@ func (sp *ServiceProcessor) formatPatchnightTime(timeStr string) (string, error)
 	return formattedTime, nil
 }
 
-// extractMountpointsFromFacts extracts all mountpoints with filesystem "nfs" or "cifs" from the Foreman Facts
-// and returns them as a slice of mcmp.Mountpoint.
-//
-// Parameters:
-//   - facts: Map with Foreman Facts containing mountpoint information
-//
-// Returns:
-//   - []mcmp.Mountpoint: Slice of extracted mountpoints with nfs or cifs filesystem
-func (sp *ServiceProcessor) extractMountpointsFromFacts(facts map[string]interface{}) []Mountpoint {
+// extractMountpointsFromFacts returns all mountpoints with the filesystem "nfs" or
+// "cifs". Local filesystems are intentionally not exported.
+func (sp *Processor) extractMountpointsFromFacts(facts map[string]interface{}) []Mountpoint {
 	return extractByPattern[Mountpoint](
 		sp,
 		facts,
@@ -1221,8 +899,8 @@ func (sp *ServiceProcessor) extractMountpointsFromFacts(facts map[string]interfa
 	)
 }
 
-// extractPartitionsFromFacts extracts and returns a slice of Partition objects from the provided facts map.
-func (sp *ServiceProcessor) extractPartitionsFromFacts(facts map[string]interface{}) []Partition {
+// extractPartitionsFromFacts returns all partitions found in the facts.
+func (sp *Processor) extractPartitionsFromFacts(facts map[string]interface{}) []Partition {
 	return extractByPattern[Partition](
 		sp,
 		facts,
@@ -1236,8 +914,8 @@ func (sp *ServiceProcessor) extractPartitionsFromFacts(facts map[string]interfac
 	)
 }
 
-// extractLogicalVolumesFromFacts extracts and returns a slice of LogicalVolume objects from the provided facts map.
-func (sp *ServiceProcessor) extractLogicalVolumesFromFacts(facts map[string]interface{}) []LogicalVolume {
+// extractLogicalVolumesFromFacts returns all logical volumes found in the facts.
+func (sp *Processor) extractLogicalVolumesFromFacts(facts map[string]interface{}) []LogicalVolume {
 	return extractByPattern[LogicalVolume](
 		sp,
 		facts,
@@ -1251,15 +929,15 @@ func (sp *ServiceProcessor) extractLogicalVolumesFromFacts(facts map[string]inte
 	)
 }
 
-// createMountpointFromData creates a mountpoint from the collected data
-func (sp *ServiceProcessor) createMountpointFromData(mountPath string, data map[string]interface{}) *Mountpoint {
-	// Validate filesystem
+// createMountpointFromData builds a mountpoint. It returns nil for local filesystems,
+// so the caller can use the same generic helper as for the other fact groups.
+func (sp *Processor) createMountpointFromData(mountPath string, data map[string]interface{}) *Mountpoint {
 	filesystem := sp.getStringFromData(data, "filesystem")
 	if filesystem == "" || (filesystem != "nfs" && filesystem != "cifs") {
 		return nil
 	}
 
-	mountpoint := &Mountpoint{
+	return &Mountpoint{
 		MountPoint:     mountPath,
 		Filesystem:     filesystem,
 		Device:         sp.getStringFromData(data, "device"),
@@ -1268,12 +946,11 @@ func (sp *ServiceProcessor) createMountpointFromData(mountPath string, data map[
 		UsedBytes:      sp.parseInt64FromData(data, "used_bytes", mountPath),
 		AvailableBytes: sp.parseInt64FromData(data, "available_bytes", mountPath),
 	}
-	return mountpoint
 }
 
-// extractPartitionsFromFacts creates a partition from the collected data
-func (sp *ServiceProcessor) createPartitionsFromData(partitionPath string, data map[string]interface{}) *Partition {
-	partition := &Partition{
+// createPartitionsFromData builds a partition from the collected facts.
+func (sp *Processor) createPartitionsFromData(partitionPath string, data map[string]interface{}) *Partition {
+	return &Partition{
 		Partition:  partitionPath,
 		MountPoint: sp.getStringFromData(data, "mount"),
 		Filesystem: sp.getStringFromData(data, "filesystem"),
@@ -1282,12 +959,11 @@ func (sp *ServiceProcessor) createPartitionsFromData(partitionPath string, data 
 		SizeBytes:  sp.parseInt64FromData(data, "size_bytes", partitionPath),
 		UUID:       sp.getStringFromData(data, "uuid"),
 	}
-	return partition
 }
 
-// extractLogicalVolumeFromFacts creates a logical volume from the collected data
-func (sp *ServiceProcessor) createLogicalVolumeFromData(logicalVolumePath string, data map[string]interface{}) *LogicalVolume {
-	logicalVolume := &LogicalVolume{
+// createLogicalVolumeFromData builds a logical volume from the collected facts.
+func (sp *Processor) createLogicalVolumeFromData(logicalVolumePath string, data map[string]interface{}) *LogicalVolume {
+	return &LogicalVolume{
 		LogicalVolume: logicalVolumePath,
 		Active:        sp.getStringFromData(data, "active"),
 		Attr:          sp.getStringFromData(data, "attr"),
@@ -1300,11 +976,11 @@ func (sp *ServiceProcessor) createLogicalVolumeFromData(logicalVolumePath string
 		Size:          sp.getStringFromData(data, "size"),
 		UUID:          sp.getStringFromData(data, "uuid"),
 	}
-	return logicalVolume
 }
 
-// getStringFromData extracts a string value from the data
-func (sp *ServiceProcessor) getStringFromData(data map[string]interface{}, key string) string {
+// getStringFromData returns the string value of a field, or "" when it is missing or
+// not a string.
+func (sp *Processor) getStringFromData(data map[string]interface{}, key string) string {
 	if value, ok := data[key]; ok {
 		if str, ok := value.(string); ok {
 			return str
@@ -1313,8 +989,8 @@ func (sp *ServiceProcessor) getStringFromData(data map[string]interface{}, key s
 	return ""
 }
 
-// parseOptionsFromData parses options from JSON string
-func (sp *ServiceProcessor) parseOptionsFromData(data map[string]interface{}, mountPath string) []string {
+// parseOptionsFromData parses the JSON encoded option array of a mountpoint.
+func (sp *Processor) parseOptionsFromData(data map[string]interface{}, mountPath string) []string {
 	optionsStr := sp.getStringFromData(data, "options")
 	if optionsStr == "" {
 		return nil
@@ -1328,8 +1004,9 @@ func (sp *ServiceProcessor) parseOptionsFromData(data map[string]interface{}, mo
 	return options
 }
 
-// parseInt64FromData parses an Int64 value from string
-func (sp *ServiceProcessor) parseInt64FromData(data map[string]interface{}, key, mountPath string) int64 {
+// parseInt64FromData parses a numeric field that Foreman delivers as a string. An
+// unparsable value is logged and treated as 0 instead of failing the whole transfer.
+func (sp *Processor) parseInt64FromData(data map[string]interface{}, key, mountPath string) int64 {
 	valueStr := sp.getStringFromData(data, key)
 	if valueStr == "" {
 		return 0
@@ -1343,8 +1020,8 @@ func (sp *ServiceProcessor) parseInt64FromData(data map[string]interface{}, key,
 	return value
 }
 
-// groupFactsByPattern groups Foreman facts by a regex pattern of the form "prefix::<name>::<field>"
-func (sp *ServiceProcessor) groupFactsByPattern(facts map[string]interface{}, pattern *regexp.Regexp) map[string]map[string]interface{} {
+// groupFactsByPattern groups facts of the form "prefix::<name>::<field>" by name.
+func (sp *Processor) groupFactsByPattern(facts map[string]interface{}, pattern *regexp.Regexp) map[string]map[string]interface{} {
 	grouped := make(map[string]map[string]interface{})
 	for key, value := range facts {
 		if matches := pattern.FindStringSubmatch(key); len(matches) == 3 {
@@ -1360,10 +1037,11 @@ func (sp *ServiceProcessor) groupFactsByPattern(facts map[string]interface{}, pa
 	return grouped
 }
 
-// extractByPattern is a generic helper that groups facts by regex and builds typed items using a builder function.
-// It also supports optional per-item debug logging via the provided log formatter.
+// extractByPattern is the generic helper behind the mountpoint, partition and logical
+// volume extraction. It groups the facts by regex, builds a typed item per group via
+// the builder and drops the groups the builder rejects (e.g. local filesystems).
 func extractByPattern[T any](
-	sp *ServiceProcessor,
+	sp *Processor,
 	facts map[string]interface{},
 	pattern *regexp.Regexp,
 	build func(name string, data map[string]interface{}) *T,
@@ -1379,7 +1057,7 @@ func extractByPattern[T any](
 	for name, data := range grouped {
 		if item := build(name, data); item != nil {
 			result = append(result, *item)
-			if sp.debug && logFormatter != nil {
+			if logFormatter != nil {
 				sp.debugPrintf("%s", logFormatter(item))
 			}
 		}
@@ -1388,10 +1066,10 @@ func extractByPattern[T any](
 	return result
 }
 
-// filterVirtWhoHosts removes all hosts whose name starts with "virt-who-"
-// from the given slice. The comparison is case-insensitive.
-func filterVirtWhoHosts(hosts []foreman.Host) []foreman.Host {
-	filtered := make([]foreman.Host, 0, len(hosts))
+// filterVirtWhoHosts removes all hosts whose name starts with "virt-who-". The
+// comparison is case-insensitive because Foreman does not normalize the case.
+func filterVirtWhoHosts(hosts []foreman2.Host) []foreman2.Host {
+	filtered := make([]foreman2.Host, 0, len(hosts))
 	for _, host := range hosts {
 		if strings.HasPrefix(strings.ToLower(host.Name), virtWhoHostPrefix) {
 			continue
@@ -1399,4 +1077,77 @@ func filterVirtWhoHosts(hosts []foreman.Host) []foreman.Host {
 		filtered = append(filtered, host)
 	}
 	return filtered
+}
+
+// optionalStringValue resolves an optional string for sorting. A nil pointer yields
+// "", so entries without the field keep a deterministic position instead of
+// panicking on a nil dereference.
+func optionalStringValue(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
+}
+
+// sortExportData brings the export document into a stable order.
+//
+// Without it the JSON depends on the completion order of the detail workers and on
+// Go's randomised map iteration, so two runs over an unchanged inventory would
+// produce different files and every diff would be noise.
+//
+// Order criteria:
+//   - hosts by name (source and ID break ties, because a name is not unique across
+//     the aggregated Foreman instances)
+//   - interfaces by identifier (missing identifiers sort first)
+//   - mountpoints by mount point
+//   - partitions by partition
+//   - logical volumes by logical volume name
+func sortExportData(export *ForemanData) {
+	if export == nil {
+		return
+	}
+
+	sort.SliceStable(export.Hosts, func(i, j int) bool {
+		a, b := &export.Hosts[i], &export.Hosts[j]
+		if a.Name != b.Name {
+			return a.Name < b.Name
+		}
+		if sourceA, sourceB := optionalStringValue(a.Source), optionalStringValue(b.Source); sourceA != sourceB {
+			return sourceA < sourceB
+		}
+		return a.ID < b.ID
+	})
+
+	for i := range export.Hosts {
+		sortHostCollections(&export.Hosts[i])
+	}
+}
+
+// sortHostCollections sorts the nested collections of a single host. An interface
+// without an identifier is placed before the identified ones; the ID breaks ties
+// between equally named interfaces.
+func sortHostCollections(host *Host) {
+	if host == nil {
+		return
+	}
+
+	sort.SliceStable(host.Interfaces, func(i, j int) bool {
+		a, b := &host.Interfaces[i], &host.Interfaces[j]
+		if identifierA, identifierB := optionalStringValue(a.Identifier), optionalStringValue(b.Identifier); identifierA != identifierB {
+			return identifierA < identifierB
+		}
+		return a.ID < b.ID
+	})
+
+	sort.SliceStable(host.Mountpoints, func(i, j int) bool {
+		return host.Mountpoints[i].MountPoint < host.Mountpoints[j].MountPoint
+	})
+
+	sort.SliceStable(host.Partitions, func(i, j int) bool {
+		return host.Partitions[i].Partition < host.Partitions[j].Partition
+	})
+
+	sort.SliceStable(host.LogicalVolumes, func(i, j int) bool {
+		return host.LogicalVolumes[i].LogicalVolume < host.LogicalVolumes[j].LogicalVolume
+	})
 }

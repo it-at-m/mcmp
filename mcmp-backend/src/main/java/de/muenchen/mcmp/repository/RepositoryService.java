@@ -85,6 +85,11 @@ public class RepositoryService {
         return RepositoryDetailDTO.builder()
                 .id(repository.getId())
                 .name(repository.getName())
+                .snowName(repository.getSnowName())
+                .snowSysId(repository.getSnowSysId())
+                .snowSysClass(repository.getSnowSysClass())
+                .snowLastDiscovered(repository.getSnowLastDiscovered())
+                .repositoryUrl(repository.getRepositoryUrl())
                 .lockStatus(repository.getLockStatus())
                 .isFavorite(repositoryRepository.isFavorite(id, userRoles.getUsername()))
                 .appservices(repository.getAppservices().stream()
@@ -163,6 +168,11 @@ public class RepositoryService {
 
     public boolean existsByName(final String name) {
         return repositoryRepository.findIdByName(name).isPresent();
+    }
+
+    @Transactional(readOnly = true)
+    public List<String> findMountedRepositoryNames(final List<Long> repositoryIds) {
+        return repositoryIds.isEmpty() ? List.of() : repositoryRepository.findMountedRepositoryNames(repositoryIds);
     }
 
     @Transactional(readOnly = true)

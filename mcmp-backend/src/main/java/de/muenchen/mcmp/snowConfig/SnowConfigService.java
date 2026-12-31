@@ -2,6 +2,7 @@ package de.muenchen.mcmp.snowConfig;
 
 import de.muenchen.mcmp.action.ActionRepository;
 import de.muenchen.mcmp.configuration.EncryptionProperties;
+import jakarta.transaction.Transactional;
 import lombok.AllArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -21,9 +22,19 @@ public class SnowConfigService {
         return snowConfigMapper.toDTOs(snowConfigRepository.findAll());
     }
 
+    // get only active snow config entries, used to populate the action form
+    public List<SnowConfigDTO> getEnabledSnowConfigs() {
+        return snowConfigMapper.toDTOs(snowConfigRepository.findAllEnabled());
+    }
+
     // create snow entry
+    @Transactional
     public void createSnowConfigEntry(final SnowConfigDTO snowConfigDTO) {
-        //repository.save(snowConfigMapper.toEntity(snowConfigDTO));
+        // the default flag is independent of the operational enabled state
+        final boolean isDefault = Boolean.TRUE.equals(snowConfigDTO.isDefault());
+        if (isDefault) {
+            snowConfigRepository.clearDefaultFlag();
+        }
         snowConfigRepository.insertConfig(
                 snowConfigDTO.apiDescription(),
                 snowConfigDTO.apiClientAuthUrl(),
@@ -33,19 +44,32 @@ public class SnowConfigService {
                 snowConfigDTO.apiEndpoint(),
                 snowConfigDTO.enabled(),
                 snowConfigDTO.proxy(),
-                snowConfigDTO.useProxy()
+                snowConfigDTO.useProxy(),
+                isDefault,
+                snowConfigDTO.maxJobsPerMinute() != null ? snowConfigDTO.maxJobsPerMinute() : 20
         );
     }
 
     // update snow entry
+    @Transactional
     public void updateSnowConfigEntry(final SnowConfigDTO snowConfigDTO)
     {
+        final SnowConfig snowConfigToUpdate = snowConfigRepository.findById(snowConfigDTO.id()).orElseThrow(
+                () -> new IllegalArgumentException("SNOW-Konfiguration mit ID " + snowConfigDTO.id() + " existiert nicht."));
+
+        final boolean wasDefault = Boolean.TRUE.equals(snowConfigToUpdate.getIsDefault());
+        // null means "keep current flag", relevant for clients that do not send the field.
+        // Deactivating a configuration is always allowed and must NOT reset the default flag.
+        final boolean isDefault = snowConfigDTO.isDefault() != null ? snowConfigDTO.isDefault() : wasDefault;
+
         if (snowConfigDTO.apiClientSecret() != null){
             snowConfigRepository.updateSecret(snowConfigDTO.id(), snowConfigDTO.apiClientSecret(), encryptionProperties.getPassphrase());
         }
-        SnowConfig snowConfigToUpdate = snowConfigRepository.findById(snowConfigDTO.id()).orElseThrow(
-                () -> new IllegalArgumentException("SNOW-Konfiguration mit ID " + snowConfigDTO.id() + " existiert nicht."));
-        SnowConfig updatedSnowConfig =  snowConfigMapper.toEntity(snowConfigDTO);
+        if (isDefault && !wasDefault) {
+            // release the unique default flag from the previously default configuration
+            snowConfigRepository.clearDefaultFlag();
+        }
+        final SnowConfig updatedSnowConfig =  snowConfigMapper.toEntity(snowConfigDTO);
         snowConfigToUpdate.setApiDescription(updatedSnowConfig.getApiDescription());
         snowConfigToUpdate.setApiEndpoint(updatedSnowConfig.getApiEndpoint());
         snowConfigToUpdate.setEnabled(updatedSnowConfig.isEnabled());
@@ -53,11 +77,10 @@ public class SnowConfigService {
         snowConfigToUpdate.setApiClientAuthUrl(updatedSnowConfig.getApiClientAuthUrl());
         snowConfigToUpdate.setApiClientId(updatedSnowConfig.getApiClientId());
         snowConfigToUpdate.setUseProxy(updatedSnowConfig.isUseProxy());
-
-        if (!snowConfigToUpdate.isEnabled() && actionRepository.findBySnowConfig_Id(snowConfigToUpdate.getId()).length != 0){
-            snowConfigToUpdate.setEnabled(true);
-            throw new IllegalArgumentException("Can not be disabled because it is linked to an action.");
-        }
+        snowConfigToUpdate.setIsDefault(isDefault);
+        snowConfigToUpdate.setMaxJobsPerMinute(updatedSnowConfig.getMaxJobsPerMinute() != null
+                ? updatedSnowConfig.getMaxJobsPerMinute()
+                : snowConfigToUpdate.getMaxJobsPerMinute());
 
         snowConfigRepository.save(snowConfigToUpdate);
     }

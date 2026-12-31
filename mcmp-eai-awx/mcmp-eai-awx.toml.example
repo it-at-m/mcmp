@@ -1,3 +1,10 @@
+[GENERAL]
+TimeoutSeconds = 600  # Maximum duration for the whole run (required, must be > 0)
+# MaxWorkers         = 8    # Max. concurrent sources (default: 8)
+# LockEnabled        = true # Single-instance lock. Default: true
+# RequireMCMPEndpoint = true # Fail if no active MCMP backend is configured. Default: true
+# ExportDir          = "/var/lib/mcmp-eai-awx"  # Optional target directory for export files
+
 [LOGGING]
 Level      = "INFO"   # Log level: DEBUG, INFO, WARN, ERROR
 Output     = "file"   # Output destination: console, file, both
@@ -27,13 +34,15 @@ WindowsAdminPermitsInventoryId    = 2
 WindowsMaintenanceModeInventoryId = 3
 
 [[MCMP]]
+Enabled           = true
 OAuthUrl          = 'http://kubernetes.docker.internal:8100/auth'
 OAuthRealm        = 'local_realm'
 OAuthClientId     = 'local'
 OAuthClientSecret = 'client_secret'
-ApiEndpoint       = 'http://localhost:8080/clients/eai-backend-service/awx/import'
+ApiEndpoint       = 'http://mcmp1.example.org/clients/eai-backend-service/awx/import'
 
 [[MCMP]]
+Enabled           = true
 OAuthUrl          = 'http://kubernetes.docker.internal:8100/auth'
 OAuthRealm        = 'local_realm'
 OAuthClientId     = 'local'

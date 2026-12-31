@@ -5,7 +5,7 @@
     :icon="mdiDelete"
     max-width="600"
     show-actions
-    :submit-activated="true"
+    :submit-activated="canConfirm"
     show-change-warning
     :check-for-enabled-actions="['PAKETSHOP_REPO_DELETE']"
     @dialog-confirm="onDialogConfirm"
@@ -46,13 +46,13 @@
     <common-alert color="accent">
       <div class="confirm-entity-label">
         {{
-          repositories.length > 1
+          selectedRepositories.length > 1
             ? "Ausgewählte Repositories:"
             : "Ausgewähltes Repository:"
         }}
       </div>
       <div
-        v-for="repo in repositories"
+        v-for="repo in selectedRepositories"
         :key="repo.id"
         class="confirm-entity-name"
       >
@@ -60,6 +60,33 @@
       </div>
     </common-alert>
     <br />
+    <common-alert
+      v-if="submitError"
+      color="error"
+    >
+      {{ submitError }}
+    </common-alert>
+    <common-alert
+      v-else-if="mountedRepositories.length"
+      color="error"
+    >
+      Abbau nicht möglich, solange das Repo an einem oder mehreren Servern
+      gemountet ist:
+      <div
+        v-for="repo in mountedRepositories"
+        :key="repo.id"
+      >
+        {{ repo.name }}
+      </div>
+    </common-alert>
+    <common-alert
+      v-else-if="mountCheckFailed"
+      color="error"
+    >
+      Die Serverzuordnungen konnten nicht geprüft werden. Ein Abbau ist nicht
+      möglich.
+    </common-alert>
+    <div v-else-if="checkingMounts">Serverzuordnungen werden geprüft …</div>
     {{ questionText }}
   </common-dialog>
 
@@ -69,7 +96,7 @@
     :title="title"
     :text="questionText"
     :checkbox-text="
-      repositories.length > 1
+      selectedRepositories.length > 1
         ? 'Ich bin mir sicher, dass ich die ausgewählten Repositories löschen möchte.'
         : 'Ich bin mir sicher, dass ich dieses Repository löschen möchte.'
     "
@@ -86,6 +113,7 @@ import { mdiDelete } from "@mdi/js";
 import { computed, inject, ref } from "vue";
 
 import jobService from "@/api/jobService";
+import repositoryService from "@/api/repositoryService";
 import CommonAlert from "@/components/common/CommonAlert.vue";
 import CommonDialog from "@/components/common/CommonDialog.vue";
 import DialogExtraSure from "@/components/common/dialogExtraSure.vue";
@@ -116,13 +144,33 @@ const unregisterOpenDialog = inject<() => void>("unregisterOpenDialog");
 const loading = ref(false);
 const dialog = ref(false);
 const extraSureDialog = ref(false);
+const selectedRepositories = ref<DeletableRepository[]>([]);
+const mountedRepositories = ref<DeletableRepository[]>([]);
+const checkingMounts = ref(false);
+const mountCheckFailed = ref(false);
+const submitError = ref("");
+let checkId = 0;
+
+const canConfirm = computed(
+  () =>
+    selectedRepositories.value.length > 0 &&
+    !checkingMounts.value &&
+    !mountCheckFailed.value &&
+    !submitError.value &&
+    mountedRepositories.value.length === 0 &&
+    !loading.value
+);
 
 const title = computed(() =>
-  props.repositories.length > 1 ? "Repositories löschen" : "Repository löschen"
+  (dialog.value || extraSureDialog.value
+    ? selectedRepositories.value.length
+    : props.repositories.length) > 1
+    ? "Repositories löschen"
+    : "Repository löschen"
 );
 const questionText = computed(() =>
-  props.repositories.length > 1
-    ? `Wollen Sie die ${props.repositories.length} ausgewählten Repositories wirklich löschen?`
+  selectedRepositories.value.length > 1
+    ? `Wollen Sie die ${selectedRepositories.value.length} ausgewählten Repositories wirklich löschen?`
     : "Wollen Sie dieses Repository wirklich löschen?"
 );
 
@@ -136,38 +184,71 @@ const disableReason = computed(() => {
 const isDisabled = computed(() => !!disableReason.value);
 const tooltipText = computed(() => disableReason.value || title.value);
 
-function openDialog() {
+async function openDialog() {
   if (isDisabled.value) return;
+  const currentCheck = ++checkId;
+  selectedRepositories.value = [...props.repositories];
+  mountedRepositories.value = [];
+  mountCheckFailed.value = false;
+  submitError.value = "";
+  checkingMounts.value = true;
   dialog.value = true;
   registerOpenDialog?.();
+  try {
+    const results = await Promise.all(
+      selectedRepositories.value.map(async (repo) => ({
+        repo,
+        servers: await repositoryService.getServersByRepositoryId(
+          ref(false),
+          repo.id
+        ),
+      }))
+    );
+    if (currentCheck === checkId) {
+      mountedRepositories.value = results
+        .filter(({ servers }) => servers.length > 0)
+        .map(({ repo }) => repo);
+    }
+  } catch {
+    if (currentCheck === checkId) mountCheckFailed.value = true;
+  } finally {
+    if (currentCheck === checkId) checkingMounts.value = false;
+  }
 }
 
 function onDialogConfirm() {
+  if (!canConfirm.value) return;
   dialog.value = false;
   extraSureDialog.value = true;
 }
 
 function onExtraSureDialogConfirm() {
+  if (!canConfirm.value) return;
   extraSureDialog.value = false;
-  unregisterOpenDialog?.();
   void makeJobCalls();
 }
 
 function onDialogCancel() {
+  checkId++;
   dialog.value = false;
   extraSureDialog.value = false;
   unregisterOpenDialog?.();
 }
 
 async function makeJobCalls() {
-  // one job per repository, the backend only deletes a single repository per job
-  await Promise.allSettled(
-    props.repositories.map((repo) =>
-      jobService.startJob(loading, "PAKETSHOP_REPO_DELETE", -1, {
-        name: repo.name,
-      })
-    )
-  );
-  emit("deleted");
+  try {
+    await jobService.startRepositoryDeleteJobs(
+      loading,
+      selectedRepositories.value.map((repo) => repo.name)
+    );
+    unregisterOpenDialog?.();
+    emit("deleted");
+  } catch (error) {
+    submitError.value =
+      error instanceof Error
+        ? error.message
+        : "Der Abbau konnte nicht beauftragt werden.";
+    dialog.value = true;
+  }
 }
 </script>

@@ -1,4 +1,5 @@
 import type { AwxConfig } from "@/types/AwxConfig";
+import type { AwxTemplateType } from "@/types/AwxTemplateType";
 import type { SnowConfig } from "@/types/SnowConfig";
 import type { TaggingAction } from "@/types/TaggingAction";
 
@@ -18,6 +19,7 @@ export default class Action {
     public successTitle: string,
     public successDescription: string,
     public enabled: boolean,
+    public actionDeactivationReason: string | null,
     public changeRequired: boolean,
     public changeType: "normal" | "standard",
     public changeAction: string | null,
@@ -27,7 +29,7 @@ export default class Action {
     public changeRiskImpactAnalysis: string | null,
     public changeBackoutPlan: string | null,
     public awxJobEnabled: boolean,
-    public awxTemplateType: "template" | "workflow",
+    public awxTemplateType: AwxTemplateType,
     public awxTemplateId: number,
     public awxInventoryId: number,
     public awxCredentials: string,

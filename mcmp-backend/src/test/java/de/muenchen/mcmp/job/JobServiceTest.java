@@ -54,6 +54,17 @@ import static org.mockito.Mockito.when;
 public class JobServiceTest {
 
     @Test
+    public void testGetAppserviceJobPage() {
+        JobRepository jobRepository = mock(JobRepository.class);
+        JobService jobService = new JobService(
+                jobRepository, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null
+        );
+        when(jobRepository.countJobsBeforeAppserviceJob(12L, 34L)).thenReturn(21L);
+
+        assertEquals(3, jobService.getAppserviceJobPage(12L, 34L, 10));
+    }
+
+    @Test
     public void testMergeJsonStrings() throws JacksonException {
         ObjectMapper objectMapper = new ObjectMapper();
         JobService jobService = new JobService(
@@ -325,7 +336,8 @@ public class JobServiceTest {
 
         JobService jobService = new JobService(
                 jobRepository, actionRepository, userRepository, null, appserviceRepository,
-                null, null, null, null, null, null, null, actionToJobMapper, null, kubernetesClusterRepository, null
+                null, null, null, null, null, null, null, actionToJobMapper, null,
+                kubernetesClusterRepository, null
         );
 
         when(jobRepository.save(any(Job.class))).thenAnswer(invocation -> invocation.getArgument(0));
@@ -338,6 +350,7 @@ public class JobServiceTest {
         when(appserviceRepository.findById(3005L)).thenReturn(Optional.of(appservice));
 
         KubernetesCluster testCluster = new KubernetesCluster();
+        testCluster.setId(4007L);
         testCluster.setEnvironment(EnvironmentType.K);
         KubernetesCluster prodCluster = new KubernetesCluster();
         prodCluster.setEnvironment(EnvironmentType.P);
@@ -370,7 +383,7 @@ public class JobServiceTest {
         awxExtraVars.put("pvLimit", 1);
         awxExtraVars.put("logging", "no");
         awxExtraVars.put("quayOrga", "");
-        jobService.openshiftNamespaceOrder(awxExtraVars, "OPENSHIFT_NAMESPACE_ORDER");
+        jobService.openshiftNamespaceOrder(awxExtraVars, "OPENSHIFT_NAMESPACE_ORDER", appservice, testCluster);
 
         ArgumentCaptor<Job> jobCaptor = ArgumentCaptor.forClass(Job.class);
         verify(jobRepository, times(1)).save(jobCaptor.capture());
@@ -405,7 +418,7 @@ public class JobServiceTest {
         awxExtraVars.put("namespaceName", "cap-prod-ns");
 
         assertThrows(BusinessValidationException.class,
-                () -> jobService.openshiftNamespaceOrder(awxExtraVars, "OPENSHIFT_NAMESPACE_ORDER"));
+                () -> jobService.findOpenshiftClusterForAppservice(appservice));
         verify(jobRepository, never()).save(any(Job.class));
     }
 
@@ -713,6 +726,7 @@ public class JobServiceTest {
         Appservice appservice = new Appservice();
         appservice.setId(2002L);
         appservice.setNumber("SNSVC0001");
+        appservice.setEnvironment(EnvironmentType.C);
         when(appserviceRepository.findById(2002L)).thenReturn(Optional.of(appservice));
 
         jobService.paketshopRepoCreate("PAKETSHOP_REPO_CREATE", "my-repo-test", 2002L,
@@ -800,6 +814,31 @@ public class JobServiceTest {
         server.setId(id);
         server.setFqdn(fqdn);
         return server;
+    }
+
+    @Test
+    public void testPaketshopReposDelete_createsSeparateJobsForEachRepository() {
+        JobRepository jobRepository = mock(JobRepository.class);
+        JobService jobService = paketshopJobService(jobRepository, "PAKETSHOP_REPO_DELETE", null);
+        Appservice appservice = new Appservice();
+        appservice.setId(2002L);
+        Repository first = paketshopRepository(appservice);
+        Repository second = paketshopRepository(appservice);
+        second.setId(4005L);
+        second.setName("other-test");
+
+        jobService.paketshopReposDelete("PAKETSHOP_REPO_DELETE", List.of(first, second));
+
+        ArgumentCaptor<Job> jobCaptor = ArgumentCaptor.forClass(Job.class);
+        verify(jobRepository, times(2)).save(jobCaptor.capture());
+        List<Job> jobs = jobCaptor.getAllValues();
+        assertSame(first, jobs.get(0).getRepository());
+        assertSame(second, jobs.get(1).getRepository());
+        for (Job job : jobs) {
+            assertEquals("PAKETSHOP_REPO_DELETE", job.getActionIdentifier());
+            JsonNode vars = new ObjectMapper().readTree(job.getAwxExtraVars());
+            assertEquals(job.getRepository().getName(), vars.get("control_paketshop_repos_repo").get("name").asString());
+        }
     }
 
     @Test

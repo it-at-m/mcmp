@@ -202,6 +202,7 @@ import OpenshiftNamespaceAutocompleteField from "@/components/common/OpenshiftNa
 import ServerAutocompleteField from "@/components/common/ServerAutocompleteField.vue";
 import StorageVolumeAutocompleteField from "@/components/common/StorageVolumeAutocompleteField.vue";
 import UserAutocompleteField from "@/components/common/UserAutocompleteField.vue";
+import { useAutoRefresh } from "@/composables/useAutoRefresh";
 
 const history = ref<JobList[]>([]);
 const loading = ref<boolean>(false);
@@ -220,9 +221,9 @@ const searchCreatedAtFrom = ref<string | null>(null);
 const searchCreatedAtTo = ref<string | null>(null);
 const searchChangeStartDateFrom = ref<string | null>(null);
 const searchChangeStartDateTo = ref<string | null>(null);
-const refreshInterval = ref<ReturnType<typeof setInterval> | null>(null);
 const allActionIdentifiers = ref<string[]>([]);
 const allStatusIdentifiers = ref<string[]>([]);
+const { start: startAutoRefresh } = useAutoRefresh(() => fetchHistory());
 
 // Paginierungszustand hier verwalten
 const currentPage = ref(1);
@@ -246,7 +247,6 @@ watch(hasLoaded, (newVal) => {
 });
 
 onUnmounted(() => {
-  stopAutoRefresh();
   if (searchTextTimeout) clearTimeout(searchTextTimeout);
 });
 
@@ -346,22 +346,6 @@ function loadAutocompleteData() {
       allStatusIdentifiers.value = identifiers;
     }),
   ]);
-}
-
-function startAutoRefresh() {
-  if (refreshInterval.value) {
-    clearInterval(refreshInterval.value);
-  }
-  refreshInterval.value = setInterval(() => {
-    fetchHistory();
-  }, 60000);
-}
-
-function stopAutoRefresh() {
-  if (refreshInterval.value) {
-    clearInterval(refreshInterval.value);
-    refreshInterval.value = null;
-  }
 }
 
 const headers = ref([

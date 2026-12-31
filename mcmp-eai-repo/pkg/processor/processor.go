@@ -11,6 +11,7 @@ import (
 
 type RepoExport struct {
 	app.EaiMetadata `json:"metadata"`
+	RepositoryName  string                `json:"repositoryName"`
 	Repositories    []repo.RepositoryInfo `json:"repositories"`
 }
 
@@ -57,6 +58,7 @@ func (p *Processor) Fetch(ctx context.Context) (*RepoExport, error) {
 	}
 
 	return &RepoExport{
-		Repositories: repos,
+		RepositoryName: p.repoClient.RepositoryName(),
+		Repositories:   repos,
 	}, nil
 }

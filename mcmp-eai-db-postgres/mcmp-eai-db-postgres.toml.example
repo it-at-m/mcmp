@@ -1,0 +1,61 @@
+# =============================================================================
+# General Configuration
+# =============================================================================
+# TimeoutSeconds is mandatory: the shared runner rejects a value <= 0.
+[GENERAL]
+TimeoutSeconds = 600  # Maximum duration for the whole run (required, must be > 0)
+# MaxWorkers   = 8    # Max. concurrent sources (default: 8)
+# LockEnabled  = true # Single-instance lock. Default: true
+# ExportDir    = "/var/lib/mcmp-eai-db-postgres"  # Optional target directory for export files
+
+# =============================================================================
+# Logging Configuration
+# =============================================================================
+[LOGGING]
+Level      = "INFO"   # Log level: DEBUG, INFO, WARN, ERROR
+Output     = "file"   # Output destination: console, file, both
+Format     = "plain"  # Output format: text, json, plain
+Filename   = "/var/log/mcmp-eai-db-postgres.log"
+MaxSize    = 10       # Maximum file size in MB before rotation
+MaxBackups = 7        # Number of old log files to retain
+MaxAge     = 30       # Maximum age in days for log files
+Compress   = true     # Compress rotated log files
+
+# =============================================================================
+# MCMP API Configuration
+# =============================================================================
+[[MCMP]]
+OAuthUrl               = "https://keycloak.example.com/auth"
+OAuthRealm             = "local_realm"
+OAuthClientId          = "<client-id>"
+OAuthClientSecret      = "<client-secret>"
+ApiEndpoint            = "http://localhost:8083/clients/eai-backend-service/db/postgres/import"
+DiscoveryBackend       = true
+DatabaseServerEndpoint = "http://localhost:8083/clients/eai-backend-service/db/postgres/servers"
+
+[[MCMP]]
+OAuthUrl          = "https://keycloak-secondary.example.com/auth"
+OAuthRealm        = "local_realm"
+OAuthClientId     = "<client-id>"
+OAuthClientSecret = "<client-secret>"
+ApiEndpoint       = "http://secondary:8083/clients/eai-backend-service/db/postgres/import"
+DiscoveryBackend  = false
+
+# =============================================================================
+# Processor Configuration
+# =============================================================================
+[PROCESSOR]
+WorkerCount      = 10   # Number of parallel database workers
+QueryConcurrency = 5    # Max. concurrent queries per server (optional)
+User             = "<USERNAME>"
+Password         = "<PASSWORD>"
+Port             = 5432 # Optional, defaults to 5432
+
+# TLS for the database connection. Default: "prefer".
+# disable     – no TLS at all (plaintext, not recommended)
+# allow       – TLS only if the server insists
+# prefer      – TLS when offered, plaintext fallback
+# require     – TLS mandatory, certificate NOT verified
+# verify-ca   – TLS mandatory, CA signature verified
+# verify-full – TLS mandatory, CA + hostname verified (recommended)
+# SSLMode = "verify-full"

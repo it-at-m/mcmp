@@ -171,6 +171,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 
 import userService from "@/api/userService";
 import CommonDatePicker from "@/components/common/CommonDatePicker.vue";
+import { useAutoRefresh } from "@/composables/useAutoRefresh";
 
 const users = ref<UserHistoryItem[]>([]);
 const loading = ref<boolean>(false);
@@ -183,7 +184,7 @@ const isSettingQuickFilter = ref(false);
 
 const totalEverUsers = ref<number | null>(null);
 
-const refreshInterval = ref<ReturnType<typeof setInterval> | null>(null);
+const { start: startAutoRefresh } = useAutoRefresh(() => fetchUsers());
 
 const currentPage = ref(1);
 const itemsPerPage = ref(10);
@@ -226,7 +227,6 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
-  stopAutoRefresh();
   if (searchTextTimeout) clearTimeout(searchTextTimeout);
 });
 
@@ -396,22 +396,6 @@ function resetFilters() {
   setTimeout(() => {
     isSettingQuickFilter.value = false;
   }, 0);
-}
-
-function startAutoRefresh() {
-  if (refreshInterval.value) {
-    clearInterval(refreshInterval.value);
-  }
-  refreshInterval.value = setInterval(() => {
-    fetchUsers();
-  }, 60000);
-}
-
-function stopAutoRefresh() {
-  if (refreshInterval.value) {
-    clearInterval(refreshInterval.value);
-    refreshInterval.value = null;
-  }
 }
 
 const headers = ref([

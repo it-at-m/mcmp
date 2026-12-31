@@ -3,261 +3,150 @@ package main
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
-	"os"
-	"path/filepath"
-	"strings"
-	"time"
 
 	"github.com/it-at-m/mcmp/mcmp-eai-common/pkg/app"
 	"github.com/it-at-m/mcmp/mcmp-eai-common/pkg/client/mcmp"
 	"github.com/it-at-m/mcmp/mcmp-eai-common/pkg/config"
+	"github.com/it-at-m/mcmp/mcmp-eai-common/pkg/datasource"
 	"github.com/it-at-m/mcmp/mcmp-eai-common/pkg/logging"
-	"github.com/it-at-m/mcmp/mcmp-eai-foreman/pkg/clients/foreman"
+	"github.com/it-at-m/mcmp/mcmp-eai-common/pkg/runner"
 	"github.com/it-at-m/mcmp/mcmp-eai-foreman/pkg/processor"
 )
 
-// Global debug flag that controls verbose logging throughout the application
-var (
-	logger                    *logging.StructuredLogger
-	ErrWrongNumberOfArguments = errors.New("wrong number of arguments")
-)
-
-// Application name constant used for configuration file naming and identification
 const (
-	appName            = "mcmp-eai-foreman"
-	defaultTimeout     = 25 * time.Minute
-	httpRequestTimeout = 60 * time.Second
-	maxRetries         = 5
-	retryDelay         = 3 * time.Second
-	signalBufferSize   = 1
+	// appName is used for the config file lookup and for the version output.
+	appName = "mcmp-eai-foreman"
+
+	// aggregatedSourceName is the identifier of the single data source and therefore
+	// part of the export filename ("export_foreman_all.json").
+	//
+	// Unlike the AWX EAI, the MCMP import endpoint expects one document covering all
+	// Foreman instances. Naming the file after a single instance would be wrong: the
+	// name would change whenever the instance list is edited and would suggest one
+	// payload per instance, which does not exist.
+	aggregatedSourceName = "all"
 )
 
-// Configuration structs that define the structure of the TOML configuration file
-// These structs are used by Viper to unmarshal the configuration into Go structs
+var (
+	// ErrNoForemanSource is returned when every [[FOREMAN]] block is missing or disabled.
+	ErrNoForemanSource = errors.New("at least one active Foreman source configuration is required")
+	// ErrNoMCMPBackend is returned when MCMP is required but no backend is active.
+	ErrNoMCMPBackend = errors.New("at least one active MCMP configuration is required")
+)
 
-// GeneralConfig contains general application settings
-type GeneralConfig struct {
-	Debug bool // Enables debug logging when set to true
+// foremanSources bundles all [[FOREMAN]] blocks into the single data source this EAI
+// needs. The runner iterates over a list of source configs; here that list contains
+// exactly one element, so every instance ends up in one export document that is then
+// delivered once per active MCMP backend.
+type foremanSources []processor.Config
+
+// IsEnabled reports whether at least one instance is active. A FOREMAN section that
+// consists only of disabled blocks is thereby treated like a missing one by the
+// runner instead of producing an empty export.
+func (s foremanSources) IsEnabled() bool {
+	for i := range s {
+		if s[i].IsEnabled() {
+			return true
+		}
+	}
+	return false
 }
 
-// ForemanConfig  contains connection settings for Foreman instance
-type ForemanConfig struct {
-	Username        string
-	Password        string
-	ApiEndpoint     string
-	ParallelQueries int
-	EnableTLSVerify *bool
+// Validate checks every enabled instance and joins the errors, so a config with two
+// broken instances reports both instead of only the first one.
+func (s foremanSources) Validate() error {
+	var errs error
+	for i := range s {
+		if !s[i].IsEnabled() {
+			continue
+		}
+		if err := s[i].Validate(); err != nil {
+			errs = errors.Join(errs, fmt.Errorf("FOREMAN[%d]: %w", i, err))
+		}
+	}
+	return errs
 }
 
-// Config is the root configuration structure that combines all configuration sections
-// This structure mirrors the TOML configuration file format
+// Config maps the TOML file. GENERAL, LOGGING and the MCMP list are identical for
+// every EAI of the family, which keeps the configuration files interchangeable.
 type Config struct {
-	GENERAL GeneralConfig // General application settings
+	GENERAL runner.GeneralConfig
 	LOGGING logging.LogConfig
-	FOREMAN []ForemanConfig // Foreman connection configuration
-	MCMP    mcmp.Config     // MCMP API configuration
+	FOREMAN []processor.Config
+	MCMP    []mcmp.Config
 }
 
-// main is the entry point of the application
-// It handles command line argument parsing and delegates to the run function
-// The application expects no command line arguments and will show usage if any are provided
+func (c *Config) General() runner.GeneralConfig    { return c.GENERAL }
+func (c *Config) LoggingConfig() logging.LogConfig { return c.LOGGING }
+func (c *Config) MCMPConfigs() []mcmp.Config       { return c.MCMP }
+
+// SourceConfigs returns exactly one element: the aggregate of all Foreman instances.
+// Handing the instances over individually would make the runner write and deliver one
+// file per instance, which the MCMP backend cannot consume.
+func (c *Config) SourceConfigs() []foremanSources { return []foremanSources{c.FOREMAN} }
+
+// Validate is called by the runner before any side effect happens (the global logger
+// is only redirected after a successful validation).
+func (c *Config) Validate() error {
+	sources := foremanSources(c.FOREMAN)
+	if !sources.IsEnabled() {
+		return ErrNoForemanSource
+	}
+	if err := sources.Validate(); err != nil {
+		return err
+	}
+
+	activeMCMP := 0
+	for i := range c.MCMP {
+		if !c.MCMP[i].IsEnabled() {
+			continue
+		}
+		activeMCMP++
+		if err := c.MCMP[i].Validate(); err != nil {
+			return fmt.Errorf("MCMP[%d]: %w", i, err)
+		}
+	}
+	// RequireMCMPEndpoint defaults to true, so an existing TOML keeps its previous
+	// behaviour. Only an explicit false allows a file-only run.
+	if activeMCMP == 0 && c.GENERAL.IsMCMPRequired() {
+		return ErrNoMCMPBackend
+	}
+	return nil
+}
+
 func main() {
-	app.Bootstrap(func(ctx context.Context) error {
-		// Parse command line flags
-		flag.Usage = func() {
-			exePath, err := os.Executable()
-			if err != nil {
-				_, _ = fmt.Fprintf(os.Stderr, "failed to get executable path: %v\n", err)
-			}
-			_, _ = fmt.Fprintf(flag.CommandLine.Output(), "Usage: %s\n", filepath.Base(exePath))
-			flag.PrintDefaults()
-		}
-		flag.Parse()
-
-		if len(os.Args) != 1 {
-			flag.Usage()
-			return ErrWrongNumberOfArguments
-		}
-
-		// Execute main application logic
-		return run(ctx)
-	})
+	// app.Main handles -version, rejects stray arguments and installs the signal
+	// handler, so none of that has to be repeated here.
+	app.Main(run)
 }
 
-// run executes the main orchestration logic for synchronizing data between Foreman and MCMP platforms.
-// It manages configuration loading, client initialization, data processing, JSON export, file backup, and data transmission.
-// The function uses a 5-minute context timeout to ensure SLA compliance and includes comprehensive error handling at each step.
-// Returns an error if any operation in the data synchronization pipeline fails.
 func run(ctx context.Context) error {
 	cfg, err := config.LoadConfig[Config](appName)
 	if err != nil {
 		return fmt.Errorf("failed to load config: %w", err)
 	}
-
-	// Establish timeout boundary for the complete operation to ensure SLA compliance
-	// The 5-minute timeout provides sufficient time for large host inventories while preventing indefinite hangs
-	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
-	defer cancel()
-
-	// Initialize Logger using the centralized setup from common
-	logger, err := logging.SetupGlobalLogger(cfg.LOGGING)
-	if err != nil {
-		return fmt.Errorf("failed to initialize logger: %w", err)
-	}
-
-	// Configuration validation
-	if validationErr := cfg.validate(); validationErr != nil {
-		return fmt.Errorf("invalid configuration: %w", validationErr)
-	}
-
-	foremanClients, err := createForemanClients(cfg)
-	if err != nil {
-		return fmt.Errorf("failed to create Foreman client: %w", err)
-	}
-
-	// Initialize the service processor that orchestrates the complete data processing pipeline
-	// The processor encapsulates business logic for host data retrieval, transformation, and validation
-	serviceProcessor := processor.NewServiceProcessor(foremanClients, cfg.GENERAL.Debug)
-
-	// Execute the complete host data processing pipeline with comprehensive error handling
-	// This includes: host retrieval, detailed data fetching, transformation, and internal storage
-	err = serviceProcessor.ProcessForemanHosts(ctx)
-	if err != nil {
-		return fmt.Errorf("error processing Foreman data: %w", err)
-	}
-
-	// Generate JSON representation of processed data for API transmission
-	// The JSON format conforms to MCMP API specifications with proper structure validation
-	jsonData, err := serviceProcessor.ExportForemanDataAsJSON(ctx)
-	if err != nil {
-		return fmt.Errorf("error during JSON export: %w", err)
-	}
-	logger.DebugPrintf("JSON export successful, length: %d characters", len(jsonData))
-
-	// Create persistent backup file for audit trail and debugging purposes
-	// The local file serves as a record of data transmitted to MCMP for troubleshooting
-	err = serviceProcessor.ExportForemanDataToFile(ctx, "foreman_export.json")
-	if err != nil {
-		return fmt.Errorf("error during file export: %w", err)
-	}
-
-	// Initialize MCMP Client analog to other EAI services
-	mcmpConfig := cfg.MCMP.ToClientConfig()
-	mcmpConfig.RequestTimeout = httpRequestTimeout
-	if cfg.MCMP.RequestTimeoutSeconds > 0 {
-		mcmpConfig.RequestTimeout = time.Duration(cfg.MCMP.RequestTimeoutSeconds) * time.Second
-	}
-
-	mcmpClient, err := mcmp.NewClient(ctx, mcmpConfig, logger)
-	if err != nil {
-		return fmt.Errorf("failed to create MCMP client: %w", err)
-	}
-
-	// Transmit processed host data to MCMP API endpoint using secure HTTP POST
-	// This completes the data synchronization pipeline with comprehensive error handling
-	if err := mcmpClient.SendJSON(ctx, cfg.MCMP.ApiEndpoint, []byte(jsonData)); err != nil {
-		return fmt.Errorf("error sending data to MCMP: %w", err)
-	}
-	logger.DebugPrintf("Data successfully sent to MCMP")
-	return nil
+	// runner.Run validates, sets up the logger, builds the MCMP targets, applies the
+	// timeout and the single-instance lock, and injects the metadata into the export.
+	return runner.Run(ctx, appName, cfg, newForemanSource)
 }
 
-// createForemanClients initializes and returns a list of configured Foreman API clients or an error if initialization fails.
-// It securely configures the clients with authentication, TLS verification, retry logic, and performance settings.
-func createForemanClients(cfg *Config) ([]*foreman.Client, error) {
-	var clients []*foreman.Client
-
-	for _, fc := range cfg.FOREMAN {
-		enableTLS := true
-		if fc.EnableTLSVerify != nil {
-			enableTLS = *fc.EnableTLSVerify
-		}
-
-		// Initialize Foreman API client with comprehensive security and performance configuration
-		// The client configuration includes authentication, TLS security, retry logic, and performance tuning
-		foremanConfig := foreman.ClientConfig{
-			Debug:           cfg.GENERAL.Debug,      // Enable debug logging for API communication
-			Username:        fc.Username,            // Basic authentication username
-			Password:        fc.Password,            // Basic authentication password
-			ApiEndpoint:     fc.ApiEndpoint,         // Base URL for Foreman API endpoints
-			ParallelQueries: fc.ParallelQueries,     // Concurrent query limit for optimal performance
-			EnableTLSVerify: enableTLS,              // Enforce TLS certificate validation for security
-			RequestTimeout:  httpRequestTimeout,     // HTTP request timeout for reliability
-			MaxRetries:      maxRetries,             // Maximum retry attempts for transient failures
-			RetryDelay:      retryDelay,             // Base delay between retry attempts
-			UserAgent:       "MCMP-EAI-Foreman/1.0", // Client identification for server-side logging
-		}
-
-		// Create Foreman client instance with error handling for connection validation
-		// The client encapsulates all HTTP communication logic and authentication handling
-		client, err := foreman.NewClient(foremanConfig)
-		if err != nil {
-			return nil, fmt.Errorf("failed to create Foreman client for endpoint %s: %w", fc.ApiEndpoint, err)
-		}
-		clients = append(clients, client)
+// newForemanSource builds the single data source of this EAI. The factory is called
+// once by the runner with the aggregated source config.
+func newForemanSource(
+	cfgs foremanSources,
+	general runner.GeneralConfig,
+	targets []datasource.SendTarget,
+	logger logging.Logger,
+) (app.DataSource[*processor.ForemanData], error) {
+	proc, err := processor.NewProcessor(cfgs, logger)
+	if err != nil {
+		return nil, err
 	}
 
-	if len(clients) == 0 {
-		return nil, fmt.Errorf("no Foreman clients configured")
-	}
-
-	return clients, nil
-}
-
-// validate validates the configuration fields and returns an error with all validation failures if any are found.
-func (c *Config) validate() error {
-	var validationErrors []string
-
-	if len(c.FOREMAN) == 0 {
-		validationErrors = append(validationErrors, "At least one Foreman configuration is required")
-	}
-
-	for i, f := range c.FOREMAN {
-		if f.Username == "" {
-			validationErrors = append(validationErrors, fmt.Sprintf("Foreman username is required (index %d)", i))
-		}
-		if f.Password == "" {
-			validationErrors = append(validationErrors, fmt.Sprintf("Foreman password is required (index %d)", i))
-		}
-		if f.ApiEndpoint == "" {
-			validationErrors = append(validationErrors, fmt.Sprintf("Foreman API Endpoint is required (index %d)", i))
-		}
-	}
-	if c.MCMP.OAuthUrl == "" {
-		validationErrors = append(validationErrors, "MCMP OAuth URL is required")
-	}
-	if c.MCMP.OAuthRealm == "" {
-		validationErrors = append(validationErrors, "MCMP OAuth realm is required")
-	}
-	if c.MCMP.OAuthClientId == "" {
-		validationErrors = append(validationErrors, "MCMP OAuth client ID is required")
-	}
-	if c.MCMP.OAuthClientSecret == "" {
-		validationErrors = append(validationErrors, "MCMP OAuth client secret is required")
-	}
-	if c.MCMP.ApiEndpoint == "" {
-		validationErrors = append(validationErrors, "MCMP API endpoint is required")
-	}
-
-	if len(validationErrors) > 0 {
-		return fmt.Errorf("validation failed: %s", strings.Join(validationErrors, "; "))
-	}
-
-	return nil
-}
-
-func (c *Config) String() string {
-	return fmt.Sprintf("Config{Debug: %v, Foreman Configs: %d, MCMP: %s}",
-		c.GENERAL.Debug,
-		len(c.FOREMAN),
-		redactSensitive(c.MCMP.OAuthClientId))
-}
-
-func redactSensitive(value string) string {
-	if len(value) <= 4 {
-		return "***"
-	}
-	return value[:2] + "***" + value[len(value)-2:]
+	// NewJSONSource derives the export filename from the app name and the identifier:
+	// export_foreman_all.json. It also writes the file and delivers it to every target.
+	return runner.NewJSONSource[*processor.ForemanData](
+		appName, aggregatedSourceName, general.ExportDir, proc.Fetch, targets, logger,
+	), nil
 }

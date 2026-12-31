@@ -1,9 +1,12 @@
 [GENERAL]
 Debug                      = false
+Identifier                 = 'localhost'
 CallbackUrlChange          = 'https://mcmp.example.org:8080/callback/change/'
 CallbackUrlQuickDiscovery  = 'https://mcmp.example.org:8080/callback/quickdiscovery/'
-DefaultServiceNowUserSysId = '1234567890abcdef1234567890abcdef'
-MaxChangeRequestsPerMinute = 20
+CallbackUrlIncident        = 'https://mcmp.example.org:8080/callback/incident/'
+DefaultServiceNowUserSysID = '1234567890abcdef1234567890abcdef'
+DefaultIncidentOwnerTeam   = '00000000000000000000000000000001'
+AwxIncidentKbArticleLink   = 'https://<service-now-host>/kb_view.do?sysparm_article=KB0012345'
 
 [DATABASE]
 DSN        = 'host=/run/postgresql dbname=cmp sslmode=disable TimeZone=Europe/Berlin'
@@ -36,12 +39,7 @@ MaxBackups = 31   # number of files
 MaxAge     = 31   # days
 Compress   = true # disabled by default
 
-[SIEM.QRadar]
-Host     = "qradar.example.org"
-Port     = 514
-Protocol = "udp" # tcp oder udp
-
-[SIEM.Splunk]
+cd ..[SIEM.Splunk]
 Host               = "splunk.example.org"
 Port               = 6514
 Protocol           = "tcp"
@@ -57,3 +55,7 @@ MaxSize    = 100      # Maximale Dateigröße in MB vor Rotation
 MaxBackups = 7        # Anzahl der aufzubewahrenden alten Log-Dateien
 MaxAge     = 30       # Maximales Alter in Tagen für Log-Dateien
 Compress   = true     # Komprimierung der rotierten Dateien
+
+[DEPARTMENTS]
+"IT" = "00000000000000000000000000000001"
+"HR" = "00000000000000000000000000000002"

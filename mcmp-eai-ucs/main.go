@@ -3,181 +3,146 @@ package main
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
-	"os"
-	"path/filepath"
-	"time"
 
 	"github.com/it-at-m/mcmp/mcmp-eai-common/pkg/app"
 	"github.com/it-at-m/mcmp/mcmp-eai-common/pkg/client/mcmp"
 	"github.com/it-at-m/mcmp/mcmp-eai-common/pkg/config"
 	"github.com/it-at-m/mcmp/mcmp-eai-common/pkg/datasource"
 	"github.com/it-at-m/mcmp/mcmp-eai-common/pkg/logging"
-	"github.com/it-at-m/mcmp/mcmp-eai-ucs/pkg/client/source"
+	"github.com/it-at-m/mcmp/mcmp-eai-common/pkg/runner"
 	"github.com/it-at-m/mcmp/mcmp-eai-ucs/pkg/client/ucs"
 	"github.com/it-at-m/mcmp/mcmp-eai-ucs/pkg/processor"
 )
 
-// Application name constant used for configuration file naming and identification
-const (
-	appName = "mcmp-eai-ucs"
-)
+const appName = "mcmp-eai-ucs"
 
-// Global debug flag that controls verbose logging throughout the application
 var (
-	logger                    *logging.StructuredLogger
-	ErrWrongNumberOfArguments = errors.New("wrong number of arguments")
-	ErrNoCheckMKSource        = errors.New("at least one UCSM source configuration is required")
-	ErrNoMCMPConfig           = errors.New("at least one MCMP configuration is required")
+	ErrNoUCSSource   = errors.New("at least one active UCS source configuration is required")
+	ErrNoMCMPBackend = errors.New("at least one active MCMP configuration is required")
 )
 
-// Configuration structs that define the structure of the TOML configuration file
-// These structs are used by Viper to unmarshal the configuration into Go structs
+// sourceConfig wraps the shared UCS client configuration and records whether the
+// block came from the [[UCSM]] or the [[CIMC]] section. The runner filters and
+// validates sourceConfig values centrally; the factory uses the flag to build
+// the right client and a collision-free export file name.
+type sourceConfig struct {
+	ucs.Config
+	isCIMC bool
+}
 
-// Config is the root configuration structure that combines all configuration sections
-// This structure mirrors the TOML configuration file format
 type Config struct {
+	GENERAL runner.GeneralConfig
 	LOGGING logging.LogConfig
 	UCSM    []ucs.Config
 	CIMC    []ucs.Config
 	MCMP    []mcmp.Config
 }
 
-// main is the entry point of the application
-// It handles command line argument parsing and delegates to the run function
-// The application expects no command line arguments and will show usage if any are provided
-func main() {
-	app.Bootstrap(func(ctx context.Context) error {
-		// Parse command line flags
-		flag.Usage = func() {
-			exePath, err := os.Executable()
-			if err != nil {
-				_, _ = fmt.Fprintf(os.Stderr, "failed to get executable path: %v\n", err)
-			}
-			_, _ = fmt.Fprintf(flag.CommandLine.Output(), "Usage: %s\n", filepath.Base(exePath))
-			flag.PrintDefaults()
-		}
-		flag.Parse()
+func (c *Config) General() runner.GeneralConfig    { return c.GENERAL }
+func (c *Config) LoggingConfig() logging.LogConfig { return c.LOGGING }
+func (c *Config) MCMPConfigs() []mcmp.Config       { return c.MCMP }
 
-		if len(os.Args) != 1 {
-			return ErrWrongNumberOfArguments
-		}
-
-		// Execute main application logic
-		return run(ctx)
-	})
+// SourceConfigs merges the two TOML sections into one slice and marks the origin,
+// so the runner sees a single source type while the factory can still distinguish
+// a UCS Manager from a CIMC endpoint.
+func (c *Config) SourceConfigs() []sourceConfig {
+	sources := make([]sourceConfig, 0, len(c.UCSM)+len(c.CIMC))
+	for _, s := range c.UCSM {
+		sources = append(sources, sourceConfig{Config: s})
+	}
+	for _, s := range c.CIMC {
+		sources = append(sources, sourceConfig{Config: s, isCIMC: true})
+	}
+	return sources
 }
 
-// run executes the main application logic
-// This function orchestrates the entire data synchronization process:
-// 1. Loads configuration from TOML file
-// 2. Creates Patchnight client and processes application services
-// 3. Retrieves and exports Patchnight data
-// 4. Authenticates with Keycloak to get access token
-// 5. Sends processed data to MCMP API
-//
-// Parameters:
-//   - ctx: Context for cancellation and timeout handling
-//
-// Returns:
-//   - error: Any error that prevents successful execution
+func (c *Config) Validate() error {
+	activeSources := 0
+	for i := range c.UCSM {
+		if !c.UCSM[i].IsEnabled() {
+			continue
+		}
+		activeSources++
+		if err := c.UCSM[i].Validate(); err != nil {
+			return fmt.Errorf("UCSM[%d]: %w", i, err)
+		}
+	}
+	for i := range c.CIMC {
+		if !c.CIMC[i].IsEnabled() {
+			continue
+		}
+		activeSources++
+		if err := c.CIMC[i].Validate(); err != nil {
+			return fmt.Errorf("CIMC[%d]: %w", i, err)
+		}
+	}
+	if activeSources == 0 {
+		return ErrNoUCSSource
+	}
+
+	activeMCMP := 0
+	for i := range c.MCMP {
+		if !c.MCMP[i].IsEnabled() {
+			continue
+		}
+		activeMCMP++
+		if err := c.MCMP[i].Validate(); err != nil {
+			return fmt.Errorf("MCMP[%d]: %w", i, err)
+		}
+	}
+	// RequireMCMPEndpoint defaults to true, so existing TOMLs keep their old
+	// behaviour. Only an explicit false allows a file-only run.
+	if activeMCMP == 0 && c.GENERAL.IsMCMPRequired() {
+		return ErrNoMCMPBackend
+	}
+	return nil
+}
+
+func main() {
+	app.Main(run)
+}
+
 func run(ctx context.Context) error {
 	cfg, err := config.LoadConfig[Config](appName)
 	if err != nil {
 		return fmt.Errorf("failed to load config: %w", err)
 	}
-
-	// Set timeout for the entire operation (10 minutes for ~6000 servers)
-	timeout := 10 * time.Minute
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-
-	// Initialize Logger using the centralized setup from common
-	logger, err = logging.SetupGlobalLogger(cfg.LOGGING)
-	if err != nil {
-		return fmt.Errorf("failed to initialize logger: %w", err)
-	}
-
-	// Configuration validation
-	if validationErr := cfg.validate(); validationErr != nil {
-		return fmt.Errorf("invalid configuration: %w", validationErr)
-	}
-
-	// Initialize MCMP Client
-	var mcmpClients []datasource.JSONSender
-	var apiEndpoints []string
-	for _, mcmpCfg := range cfg.MCMP {
-		clientCfg := mcmpCfg.ToClientConfig()
-		clientCfg.RequestTimeout = 30 * time.Second
-
-		mcmpClient, err := mcmp.NewClient(ctx, clientCfg, logger)
-		if err != nil {
-			return fmt.Errorf("failed to create MCMP client: %w", err)
-		}
-		mcmpClients = append(mcmpClients, mcmpClient)
-		apiEndpoints = append(apiEndpoints, mcmpCfg.ApiEndpoint)
-	}
-
-	var sources []app.DataSource[*processor.Cloud]
-	addUCSSource(cfg.UCSM, false, &sources, mcmpClients, apiEndpoints, logger)
-	addUCSSource(cfg.CIMC, true, &sources, mcmpClients, apiEndpoints, logger)
-
-	// Start generic EAI runner
-	if err := app.RunEAI(ctx, app.EAIConfig{AppName: appName, LockEnabled: true}, sources, logger); err != nil {
+	if err := runner.Run(ctx, appName, cfg, newUCSSource); err != nil {
 		return fmt.Errorf("failed to run EAI: %w", err)
 	}
-
 	return nil
 }
 
-func (c *Config) validate() error {
-	if len(c.UCSM) == 0 {
-		return ErrNoCheckMKSource
+// newUCSSource builds one UCS data source.
+//
+// Client and processor are constructed here rather than in run, so a broken
+// source is reported to the runner as a setup error for exactly that source
+// instead of aborting the whole run.
+func newUCSSource(
+	ucsCfg sourceConfig,
+	general runner.GeneralConfig,
+	targets []datasource.SendTarget,
+	logger logging.Logger,
+) (app.DataSource[*processor.Cloud], error) {
+	ucsClient, err := ucs.NewClient(ucsCfg.Config, logger, ucsCfg.isCIMC)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create UCS client for %s: %w", ucsCfg.Hostname, err)
 	}
-	for i, oc := range c.UCSM {
-		if err := oc.Validate(); err != nil {
-			return fmt.Errorf("CheckMK[%d]: %w", i, err)
-		}
-	}
-	if len(c.MCMP) == 0 {
-		return ErrNoMCMPConfig
-	}
-	for i, mcmpCfg := range c.MCMP {
-		if err := mcmpCfg.Validate(); err != nil {
-			return fmt.Errorf("MCMP[%d]: %w", i, err)
-		}
-	}
-	return nil
-}
 
-func addUCSSource(configs []ucs.Config, isCIMC bool, sources *[]app.DataSource[*processor.Cloud], mcmpClients []datasource.JSONSender, apiEndpoints []string, logger *logging.StructuredLogger) {
-	for _, c := range configs {
-		clientType := "UCSM"
-		if isCIMC {
-			clientType = "CIMC"
-		}
-
-		ucsClient, err := ucs.NewClient(c, logger, isCIMC)
-		if err != nil {
-			logger.Error("Failed to create "+clientType+" client", "hostname", c.Hostname, "error", err)
-			continue
-		}
-
-		dataProcessor, err := processor.NewProcessor(ucsClient, logger)
-		if err != nil {
-			logger.Error("Failed to create processor", "hostname", c.Hostname, "error", err)
-			continue
-		}
-
-		*sources = append(*sources, source.NewUCSSource(
-			c.Hostname,
-			c.Enabled,
-			dataProcessor,
-			mcmpClients,
-			apiEndpoints,
-			logger,
-			isCIMC,
-		))
+	proc, err := processor.NewProcessor(ucsClient, logger)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create processor for %s: %w", ucsCfg.Hostname, err)
 	}
+
+	// The identifier is prefixed with the source kind, so a host listed under both
+	// UCSM and CIMC does not overwrite its own export file.
+	identifier := "ucsm_" + ucsCfg.Hostname
+	if ucsCfg.isCIMC {
+		identifier = "cimc_" + ucsCfg.Hostname
+	}
+
+	return runner.NewJSONSource[*processor.Cloud](
+		appName, identifier, general.ExportDir, proc.AggregateData, targets, logger,
+	), nil
 }

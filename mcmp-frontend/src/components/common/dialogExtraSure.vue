@@ -9,8 +9,10 @@
     @dialog-confirm="onDo"
     @dialog-cancel="onCancel"
   >
-    <strong>{{ text }}</strong>
-    <v-spacer />
+    <template v-if="!textAtBottom">
+      <strong>{{ text }}</strong>
+      <v-spacer />
+    </template>
     <common-alert
       v-if="hint"
       color="info"
@@ -18,6 +20,12 @@
     >
       {{ hint }}
     </common-alert>
+    <common-alert
+      v-if="warning"
+      is-snow-change
+      :snow-change-additional-hint="warning"
+      class="my-3"
+    />
     <v-form
       ref="form"
       @submit.prevent="onDo"
@@ -29,6 +37,7 @@
         required
       />
     </v-form>
+    <strong v-if="textAtBottom">{{ text }}</strong>
   </common-dialog>
 </template>
 
@@ -44,6 +53,8 @@ defineProps<{
   checkboxText: string;
   icon: string;
   hint?: string;
+  warning?: string;
+  textAtBottom?: boolean;
 }>();
 
 const emits = defineEmits<(e: "do" | "cancel") => void>();

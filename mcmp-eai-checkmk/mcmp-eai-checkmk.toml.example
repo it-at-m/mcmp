@@ -1,4 +1,15 @@
 # =============================================================================
+# General Configuration
+# =============================================================================
+# TimeoutSeconds is mandatory: the shared runner rejects a value <= 0.
+[GENERAL]
+TimeoutSeconds = 60  # Maximum duration for the whole run (required, must be > 0)
+# MaxWorkers          = 4    # Max. concurrent sources (default: 8)
+# LockEnabled         = true # Single-instance lock. Default: true
+# RequireMCMPEndpoint = true # Fail if no active MCMP backend is configured. Default: true
+# ExportDir           = "/var/lib/mcmp-eai-checkmk"  # Optional target directory for export files
+
+# =============================================================================
 # Logging Configuration
 # =============================================================================
 [LOGGING]
@@ -18,27 +29,35 @@ Compress   = true     # Compress rotated log files
 
 # Primary CheckMK
 [[CHECKMK]]
-Hostname  = "checkmk1.example.com"
-Username  = "<your-username>"
-Password  = "<your-password>"
-Enabled   = true
-VerifyTLS = true
+Hostname           = "checkmk1.example.com"
+Username           = "<your-username>"
+Password           = "<your-password>"
+Enabled            = true
+InsecureSkipVerify = false   # true only for self-signed certificates
 
 # Secondary CheckMK
 [[CHECKMK]]
-Hostname  = "checkmk2.example.com"
-Username  = "<your-username>"
-Password  = "<your-password>"
-Enabled   = false
-VerifyTLS = true
+Hostname           = "checkmk2.example.com"
+Username           = "<your-username>"
+Password           = "<your-password>"
+Enabled            = false
+InsecureSkipVerify = false
 
 # =============================================================================
-# MCMP API Configuration
-# OAuth2 client credentials for authentication with the MCMP backend
+# MCMP API Configuration (one block per backend)
 # =============================================================================
-[MCMP]
+[[MCMP]]
+Enabled           = true
 OAuthUrl          = "https://keycloak.example.com/auth"
 OAuthRealm        = "mcmp"
 OAuthClientId     = "<your-client-id>"
 OAuthClientSecret = "<your-client-secret>"
 ApiEndpoint       = "https://mcmp-api.example.com/api/checkmk/insert"
+
+[[MCMP]]
+Enabled           = true
+OAuthUrl          = "https://keycloak-secondary.example.com/auth"
+OAuthRealm        = "local_realm"
+OAuthClientId     = "<client-id>"
+OAuthClientSecret = "<client-secret>"
+ApiEndpoint       = "http://secondary:8083/clients/eai-backend-service/checkmk/import"

@@ -1,8 +1,16 @@
 {
   "extends": "./tsconfig.app.json",
+  "include": [
+    "env.d.ts",
+    "declarations.d.ts",
+    "route-map.d.ts",
+    "src/**/*",
+    "src/**/*.vue",
+    "tests/**/*"
+  ],
   "exclude": [], // explicitly reset exclusion
   "compilerOptions": {
     "tsBuildInfoFile": "./cache/tsconfig.vitest.tsbuildinfo",
-    "types": ["node", "vitest/jsdom"]
+    "types": ["node", "vitest/jsdom", "@intlify/unplugin-vue-i18n/messages"]
   }
 }

@@ -64,6 +64,9 @@ security:
   user-info-uri: ${sso.url}/auth/realms/${sso.realm}/protocol/openid-connect/userinfo
   logging-mode: all
 
+encryption:
+  passphrase: "CHANGE ME"
+
 logging:
   level:
     org.hibernate.SQL: OFF

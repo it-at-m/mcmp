@@ -1,5 +1,8 @@
 <template>
-  <v-form v-model="isValid">
+  <v-form
+    ref="form"
+    v-model="isValid"
+  >
     <v-row>
       <v-col>
         <v-text-field
@@ -22,6 +25,7 @@
               /^[a-z0-9-]+$/,
               'Nur Kleinbuchstaben, Zahlen und Bindestriche erlaubt'
             ),
+            namespaceAvailabilityRule,
           ]"
         />
       </v-col>
@@ -82,19 +86,86 @@
 <script setup lang="ts">
 import type OpenshiftNamespaceOrder from "@/types/OpenshiftNamespaceOrder.ts";
 
-import { ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 
+import resourceNameAvailabilityService from "@/api/resourceNameAvailabilityService.ts";
 import InlineTooltip from "@/components/common/InlineTooltip.vue";
 import { useRules } from "@/composables/rules.ts";
 
 const order = defineModel<OpenshiftNamespaceOrder>("order", { required: true });
 const rules = useRules();
 const isValid = ref(false);
+const form = ref<HTMLFormElement>();
+const nameAvailable = ref<boolean | null>(null);
+const checkingName = ref(false);
+const requestLoading = ref(false);
+const nameAvailabilityError = ref("");
 const emit = defineEmits(["validation-change"]);
+let nameCheckTimeout: ReturnType<typeof setTimeout> | null = null;
+let nameCheckSequence = 0;
 
 const nodeSelectorItems = ["worker", "stargate", "holyplace"];
 
-watch(isValid, (newVal) => {
-  emit("validation-change", !!newVal);
+const canContinue = computed(
+  () => isValid.value && nameAvailable.value === true && !checkingName.value
+);
+
+const namespaceAvailabilityRule = () => {
+  if (nameAvailabilityError.value) return nameAvailabilityError.value;
+  return (
+    nameAvailable.value !== false ||
+    "Dieser Namespace existiert bereits oder ist bereits zur Erstellung vorgemerkt."
+  );
+};
+
+watch(canContinue, (valid) => {
+  emit("validation-change", valid);
 });
+
+watch(
+  [() => order.value.namespaceName, () => order.value.appservice?.id],
+  ([namespaceName, appserviceId]) => {
+    if (nameCheckTimeout) clearTimeout(nameCheckTimeout);
+    const sequence = ++nameCheckSequence;
+    nameAvailable.value = null;
+    nameAvailabilityError.value = "";
+
+    const locallyValid =
+      namespaceName.length >= 1 &&
+      namespaceName.length <= 64 &&
+      /^[a-z0-9-]+$/.test(namespaceName);
+    if (!appserviceId || !locallyValid) {
+      checkingName.value = false;
+      void form.value?.validate();
+      return;
+    }
+
+    checkingName.value = true;
+    nameCheckTimeout = setTimeout(async () => {
+      try {
+        const availability =
+          await resourceNameAvailabilityService.isNamespaceNameAvailable(
+            requestLoading,
+            namespaceName,
+            appserviceId
+          );
+        if (sequence === nameCheckSequence) {
+          nameAvailable.value = availability.available;
+          nameAvailabilityError.value = availability.message ?? "";
+        }
+      } catch {
+        if (sequence === nameCheckSequence) {
+          nameAvailable.value = false;
+          nameAvailabilityError.value =
+            "Die Namensverfügbarkeit konnte nicht geprüft werden.";
+        }
+      } finally {
+        if (sequence === nameCheckSequence) {
+          checkingName.value = false;
+          void form.value?.validate();
+        }
+      }
+    }, 400);
+  }
+);
 </script>

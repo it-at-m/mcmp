@@ -93,6 +93,7 @@ onMounted(() => {
 const headers: DataTableHeader[] = [
   { title: "Loginname", key: "username" },
   { title: "Abteilung", key: "department" },
+  { title: "Begründung", key: "adminNotes" },
   { title: "Löschen", key: "edit", sortable: false, align: "end" },
 ];
 

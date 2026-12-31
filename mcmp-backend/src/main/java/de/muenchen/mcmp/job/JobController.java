@@ -4,8 +4,10 @@ import de.muenchen.mcmp.appservice.Appservice;
 import de.muenchen.mcmp.appservice.AppserviceService;
 import de.muenchen.mcmp.clients.awx.AwxOrgTeamService;
 import de.muenchen.mcmp.exception.BusinessValidationException;
+import de.muenchen.mcmp.job.awx.JobAwxDetailsDTO;
 import de.muenchen.mcmp.job.incident.JobIncidentSummary;
-import de.muenchen.mcmp.job.node.JobNodeHierarchy;
+import de.muenchen.mcmp.kubernetes.KubernetesCluster;
+import de.muenchen.mcmp.kubernetes.KubernetesNamespaceRepository;
 import de.muenchen.mcmp.kubernetes.KubernetesNamespaceService;
 import de.muenchen.mcmp.loadbalancer.LoadbalancerService;
 import de.muenchen.mcmp.loadbalancer.UnifiedLoadbalancer;
@@ -17,6 +19,7 @@ import de.muenchen.mcmp.network.NetworkService;
 import de.muenchen.mcmp.repository.PaketshopEnvironmentRule;
 import de.muenchen.mcmp.repository.Repository;
 import de.muenchen.mcmp.repository.RepositoryLockStatus;
+import de.muenchen.mcmp.repository.RepositoryNameEnvironmentRule;
 import de.muenchen.mcmp.repository.RepositoryService;
 import de.muenchen.mcmp.security.AuthUtils;
 import de.muenchen.mcmp.security.HasSpecialRole;
@@ -67,6 +70,8 @@ public class JobController {
     private final RepositoryService repositoryService;
     private final KubernetesNamespaceService kubernetesNamespaceService;
     private final AwxOrgTeamService awxOrgTeamService;
+    private final JobRepository jobRepository;
+    private final KubernetesNamespaceRepository kubernetesNamespaceRepository;
 
     public static final String START_SERVER = "START_SERVER";
     public static final String STOP_SERVER = "STOP_SERVER";
@@ -137,15 +142,21 @@ public class JobController {
     public static final String PAKETSHOP_REPO_DETACH = "PAKETSHOP_REPO_DETACH";
 
     @HasUserOrSpecialRole
-    @GetMapping("/{jobId}/hierarchy")
-    public List<JobNodeHierarchy> getJobHierarchy(@PathVariable("jobId") final Long jobId) {
-        return jobService.getJobHierarchy(jobId);
+    @GetMapping("/{jobId}/awx-jobs")
+    public JobAwxDetailsDTO getAwxJobs(@PathVariable("jobId") final Long jobId) {
+        return jobService.getAwxJobs(jobId);
     }
 
     @HasUserOrSpecialRole
     @GetMapping("/{jobId}/incidents")
     public List<JobIncidentSummary> getJobIncidents(@PathVariable("jobId") final Long jobId) {
         return jobService.getIncidentSummariesByJobId(jobId);
+    }
+
+    @HasUserOrSpecialRole
+    @GetMapping("/{jobId}/cis")
+    public List<JobCiDetails> getJobCis(@PathVariable("jobId") final Long jobId) {
+        return jobService.getJobCisByJobId(jobId);
     }
 
     @HasSpecialRole
@@ -231,6 +242,7 @@ public class JobController {
             @RequestParam(value = "itemsPerPage", defaultValue = "10") int itemsPerPage,
             @RequestParam(value = "sortBy", required = false) final String sortBy,
             @RequestParam(value = "sortDesc", defaultValue = "false") final boolean sortDesc,
+            @RequestParam(value = "jobId", required = false) final Long jobId,
             @RequestParam(value = "searchText", required = false) final String searchText,
             @RequestParam(value = "createdFrom", required = false) final String createdFrom,
             @RequestParam(value = "createdTo", required = false) final String createdTo,
@@ -244,6 +256,13 @@ public class JobController {
         }
         final Instant createdFromInstant = createdFrom != null && !createdFrom.isBlank() ? Instant.parse(createdFrom) : null;
         final Instant createdToInstant = createdTo != null && !createdTo.isBlank() ? Instant.parse(createdTo) : null;
+        if (jobId != null
+                && (sortBy == null || sortBy.isBlank())
+                && (searchText == null || searchText.isBlank())
+                && createdFromInstant == null
+                && createdToInstant == null) {
+            page = jobService.getAppserviceJobPage(appserviceId, jobId, itemsPerPage);
+        }
         return jobService.findAllJobsByRole(page, itemsPerPage, sortBy, sortDesc, null, null, createdFromInstant, createdToInstant,
                 null, null, null, null, appserviceId, null, null, null, null, null, null, null, null, searchText);
     }
@@ -472,7 +491,7 @@ public class JobController {
     @PostMapping("/create/" + CREATE_SNAPSHOT)
     public void vmwareCreateSnapshot(@RequestParam(name = "serverId") final Long serverId,
                                      @RequestBody final Map<String, Object> awxExtraVars){
-        if (!serverService.canUserEditServer(serverId)) {
+        if (!serverService.canUserEditServer(serverId) && !serverService.canStorageManageSnapshots(serverId)) {
             logTriedToCreateJob(CREATE_SNAPSHOT, serverId);
             throw new AccessDeniedException("You are not allowed to create a job for this server.");
         }
@@ -510,7 +529,7 @@ public class JobController {
     @PostMapping("/create/" + DELETE_SNAPSHOT)
     public void vmwareDeleteSnapshot(@RequestParam(name = "serverId") final Long serverId,
                                      @RequestBody final Map<String, Object> awxExtraVars) {
-        if (!serverService.canUserEditServer(serverId)) {
+        if (!serverService.canUserEditServer(serverId) && !serverService.canStorageManageSnapshots(serverId)) {
             logTriedToCreateJob(DELETE_SNAPSHOT, serverId);
             throw new AccessDeniedException("You are not allowed to create a job for this server.");
         }
@@ -529,7 +548,7 @@ public class JobController {
             throw new MissingFormatArgumentException("Snapshot Name must be provided.");
         }
 
-        long snapshotId = snapshotIdObj != null ? Long.parseLong(snapshotIdObj.toString()) : null;
+        Long snapshotId = snapshotIdObj != null ? Long.parseLong(snapshotIdObj.toString()) : null;
         String snapshotName = snapshotNameObj != null ? snapshotNameObj.toString() : null;
 
         logCreatedJob(DELETE_SNAPSHOT, serverId);
@@ -539,7 +558,7 @@ public class JobController {
     @PostMapping("/create/" + REVERT_SNAPSHOT)
     public void vmwareRevertSnapshot(@RequestParam(name = "serverId") final Long serverId,
                                      @RequestBody final Map<String, Object> awxExtraVars) {
-        if (!serverService.canUserEditServer(serverId)) {
+        if (!serverService.canUserEditServer(serverId) && !serverService.canStorageManageSnapshots(serverId)) {
             logTriedToCreateJob(REVERT_SNAPSHOT, serverId);
             throw new AccessDeniedException("You are not allowed to create a job for this server.");
         }
@@ -558,7 +577,7 @@ public class JobController {
             throw new MissingFormatArgumentException("Snapshot Name must be provided.");
         }
 
-        long snapshotId = snapshotIdObj != null ? Long.parseLong(snapshotIdObj.toString()) : null;
+        Long snapshotId = snapshotIdObj != null ? Long.parseLong(snapshotIdObj.toString()) : null;
         String snapshotName = snapshotNameObj != null ? snapshotNameObj.toString() : null;
 
         logCreatedJob(REVERT_SNAPSHOT, serverId);
@@ -1185,6 +1204,7 @@ public class JobController {
         } else if (dbParamsObj != null) {
             dbParams = requireStringMapOfMap(dbParamsObj, "DB Parameters");
         }
+        validateMssqlOsVersion(osVersion, serverTypeMap, dbParams);
 
         long applicationServiceId = Integer.parseInt(applicationServiceIdObj.toString());
         checkServerInstallCanUserEditAppservice(applicationServiceId);
@@ -1270,6 +1290,7 @@ public class JobController {
         } else if (dbParamsObj != null) {
             dbParams = requireStringMapOfMap(dbParamsObj, "DB Parameters");
         }
+        validateMssqlOsVersion(osVersion, serverTypeMap, dbParams);
 
         long applicationServiceId = Integer.parseInt(applicationServiceIdObj.toString());
         checkServerInstallCanUserEditAppservice(applicationServiceId);
@@ -1579,7 +1600,7 @@ public class JobController {
         if (monitors.isEmpty()) {
             throw new IllegalArgumentException("At least one monitor is required.");
         }
-        java.util.regex.Pattern monitorPathPattern = java.util.regex.Pattern.compile("^/(?!/)[^?#\\s]*(?:\\?[^#\\s]*)?(?:#\\S*)?$");
+        Pattern monitorPathPattern = Pattern.compile("^/(?!/)[^?#\\s]*(?:\\?[^#\\s]*)?(?:#\\S*)?$");
         for (Object monitorObj : monitors) {
             if (monitorObj instanceof Map<?, ?> monitor) {
                 String monitorType = monitor.get("type") != null ? monitor.get("type").toString() : "";
@@ -1604,6 +1625,10 @@ public class JobController {
             } else if (!(monitorObj instanceof String s && "tcp".equals(s))) {
                 throw new IllegalArgumentException("Invalid monitor entry: " + monitorObj);
             }
+        }
+
+        if (jobRepository.existsActiveDnsCreation(LOADBALANCER_F5, dns)) {
+            throw new IllegalArgumentException("An active job already reserves DNS name: " + dns);
         }
 
         logCreatedJob(LOADBALANCER_F5, serverId);
@@ -2204,6 +2229,20 @@ public class JobController {
     // OPENSHIFT JOBs
     // ----
 
+    @GetMapping("/namespace-name-available")
+    public ResourceNameAvailabilityDTO namespaceNameAvailable(@RequestParam final String name,
+                                                               @RequestParam final Long appserviceId) {
+        final Appservice appservice = appserviceService.getAppservice(appserviceId);
+        if (appservice == null || !appserviceService.canUserEditAppservice(appserviceId)) {
+            throw new AccessDeniedException("You are not allowed to order an Openshift Namespace for this appservice.");
+        }
+        final String namespaceName = requireNamespaceName(name);
+        final KubernetesCluster cluster = jobService.findOpenshiftClusterForAppservice(appservice);
+        final boolean available = !isNamespaceNameUnavailable(namespaceName, cluster);
+        return new ResourceNameAvailabilityDTO(available, available ? null
+                : "Ein Namespace mit diesem Namen existiert im Zielcluster bereits oder ist bereits vorgemerkt.");
+    }
+
     @PostMapping("/create/" + OPENSHIFT_NAMESPACE_ORDER)
     public void openshiftNamespaceOrder(@RequestParam(name = "serverId") final Long serverId,
                                         @RequestBody final Map<String, Object> awxExtraVars) {
@@ -2217,7 +2256,8 @@ public class JobController {
         } catch (NumberFormatException e) {
             throw new IllegalArgumentException("Appservice ID is invalid.");
         }
-        if (appserviceService.getAppservice(appserviceId) == null) {
+        final Appservice appservice = appserviceService.getAppservice(appserviceId);
+        if (appservice == null) {
             logTriedToCreateJob(OPENSHIFT_NAMESPACE_ORDER, serverId);
             throw new AccessDeniedException("You are not allowed to order an Openshift Namespace for this appservice.");
         }
@@ -2226,13 +2266,7 @@ public class JobController {
             throw new AccessDeniedException("You are not allowed to order an Openshift Namespace for this appservice.");
         }
 
-        final String namespaceName = requireNonBlankString(awxExtraVars.get("namespaceName"), "Namespace name");
-        if (namespaceName.isEmpty() || namespaceName.length() > 64) {
-            throw new IllegalArgumentException("Namespace name must be between 1 and 64 characters.");
-        }
-        if (!namespaceName.matches("^[a-z0-9-]+$")) {
-            throw new IllegalArgumentException("Namespace name contains invalid characters.");
-        }
+        final String namespaceName = requireNamespaceName(awxExtraVars.get("namespaceName"));
 
         final Object descriptionObj = awxExtraVars.get("description");
         final String description = descriptionObj != null ? descriptionObj.toString() : "";
@@ -2298,8 +2332,31 @@ public class JobController {
             }
         }
 
+        final KubernetesCluster cluster = jobService.findOpenshiftClusterForAppservice(appservice);
+        if (isNamespaceNameUnavailable(namespaceName, cluster)) {
+            throw new IllegalArgumentException(
+                    "Namespace already exists or is reserved by an active job: " + namespaceName);
+        }
+
         logCreatedJob(OPENSHIFT_NAMESPACE_ORDER, serverId);
-        jobService.openshiftNamespaceOrder(awxExtraVars, OPENSHIFT_NAMESPACE_ORDER);
+        jobService.openshiftNamespaceOrder(awxExtraVars, OPENSHIFT_NAMESPACE_ORDER, appservice, cluster);
+    }
+
+    private boolean isNamespaceNameUnavailable(final String namespaceName, final KubernetesCluster cluster) {
+        return kubernetesNamespaceRepository.existsByCluster_IdAndNameIgnoreCase(cluster.getId(), namespaceName)
+                || jobRepository.existsActiveNamespaceCreation(
+                        OPENSHIFT_NAMESPACE_ORDER, namespaceName, cluster.getId());
+    }
+
+    private String requireNamespaceName(final Object nameObj) {
+        final String namespaceName = requireNonBlankString(nameObj, "Namespace name");
+        if (namespaceName.isEmpty() || namespaceName.length() > 64) {
+            throw new IllegalArgumentException("Namespace name must be between 1 and 64 characters.");
+        }
+        if (!namespaceName.matches("^[a-z0-9-]+$")) {
+            throw new IllegalArgumentException("Namespace name contains invalid characters.");
+        }
+        return namespaceName;
     }
 
     @PostMapping("/create/" + OPENSHIFT_NAMESPACE_DELETE)
@@ -2340,15 +2397,46 @@ public class JobController {
     // PAKETSHOP JOBs
     // ----
 
+    @GetMapping("/repository-name-available")
+    public ResourceNameAvailabilityDTO repositoryNameAvailable(@RequestParam final String name,
+                                                               @RequestParam(required = false) final Long appserviceId,
+                                                               @RequestParam(required = false) final String copyFrom) {
+        final EnvironmentType environment;
+        if (appserviceId != null) {
+            final Appservice appservice = appserviceService.getAppservice(appserviceId);
+            if (appservice == null || !appserviceService.canUserEditAppservice(appserviceId)) {
+                throw new AccessDeniedException("You are not allowed to create a repository for this appservice.");
+            }
+            environment = appservice.getEnvironment();
+        } else if (copyFrom != null) {
+            final Repository source = requireEditableRepository(copyFrom, PAKETSHOP_REPO_COPY);
+            environment = source.getAppservices().iterator().next().getEnvironment();
+        } else {
+            throw new IllegalArgumentException("Appservice ID or copy source must be provided.");
+        }
+
+        final String validName = requireValidNewRepositoryName(name);
+        if (!RepositoryNameEnvironmentRule.isAllowed(validName, environment)) {
+            return new ResourceNameAvailabilityDTO(false,
+                    RepositoryNameEnvironmentRule.errorMessage(validName));
+        }
+        final boolean available = !repositoryService.existsByName(validName)
+                && !isRepositoryNameReserved(validName);
+        return new ResourceNameAvailabilityDTO(available, available ? null
+                : "Ein Repository mit diesem Namen existiert bereits oder ist bereits vorgemerkt.");
+    }
+
     @PostMapping("/create/" + PAKETSHOP_REPO_CREATE)
     public void paketshopRepoCreate(@RequestBody final Map<String, Object> awxExtraVars) {
         final long appserviceId = requireLong(awxExtraVars.get("appserviceId"), "Appservice ID");
-        if (appserviceService.getAppservice(appserviceId) == null || !appserviceService.canUserEditAppservice(appserviceId)) {
+        final Appservice appservice = appserviceService.getAppservice(appserviceId);
+        if (appservice == null || !appserviceService.canUserEditAppservice(appserviceId)) {
             logTriedToCreateJob(PAKETSHOP_REPO_CREATE, null);
             throw new AccessDeniedException("You are not allowed to create a repository for this appservice.");
         }
 
         final String name = requireNewRepositoryName(awxExtraVars.get("name"));
+        requireRepositoryNameEnvironment(name, appservice.getEnvironment());
 
         final String upstreamUrl = optionalString(awxExtraVars.get("upstream-url"));
         if (upstreamUrl != null && !upstreamUrl.matches("^https?://\\S+$")) {
@@ -2363,6 +2451,7 @@ public class JobController {
         final boolean selfOnly = awxExtraVars.get("self_only") != null
                 && requireBoolean(awxExtraVars.get("self_only"), "Self only");
 
+        requireNoActiveRepositoryCreation(name);
         logCreatedJob(PAKETSHOP_REPO_CREATE, null);
         jobService.paketshopRepoCreate(PAKETSHOP_REPO_CREATE, name, appserviceId, upstreamUrl, upstreamAllPackages,
                 upstreamUser, upstreamPassword, gpgkeyLocation, selfOnly);
@@ -2372,17 +2461,56 @@ public class JobController {
     public void paketshopRepoCopy(@RequestBody final Map<String, Object> awxExtraVars) {
         final String name = requireNewRepositoryName(awxExtraVars.get("name"));
         final Repository copyFrom = requireEditableRepository(awxExtraVars.get("copy-from"), PAKETSHOP_REPO_COPY);
+        final Appservice appservice = copyFrom.getAppservices().iterator().next();
+        requireRepositoryNameEnvironment(name, appservice.getEnvironment());
+        requireNoActiveRepositoryCreation(name);
 
         logCreatedJob(PAKETSHOP_REPO_COPY, null);
         jobService.paketshopRepoCopy(PAKETSHOP_REPO_COPY, name, copyFrom);
     }
 
+    private void requireRepositoryNameEnvironment(final String name, final EnvironmentType environment) {
+        if (!RepositoryNameEnvironmentRule.isAllowed(name, environment)) {
+            throw new IllegalArgumentException(RepositoryNameEnvironmentRule.errorMessage(name));
+        }
+    }
+
+    private void requireNoActiveRepositoryCreation(final String name) {
+        if (isRepositoryNameReserved(name)) {
+            throw new IllegalArgumentException("An active job already reserves repository: " + name);
+        }
+    }
+
+    private boolean isRepositoryNameReserved(final String name) {
+        return jobRepository.existsActiveResourceCreation(
+                List.of(PAKETSHOP_REPO_CREATE, PAKETSHOP_REPO_COPY), name);
+    }
+
     @PostMapping("/create/" + PAKETSHOP_REPO_DELETE)
     public void paketshopRepoDelete(@RequestBody final Map<String, Object> awxExtraVars) {
-        final Repository repository = requireEditableRepository(awxExtraVars.get("name"), PAKETSHOP_REPO_DELETE);
+        final Object namesObject = awxExtraVars.get("names");
+        final List<?> names;
+        if (namesObject == null) {
+            names = Collections.singletonList(awxExtraVars.get("name"));
+        } else if (namesObject instanceof List<?> list && !list.isEmpty() && awxExtraVars.get("name") == null) {
+            names = list;
+        } else {
+            throw new IllegalArgumentException("Provide a non-empty list of repository names.");
+        }
+        final List<Repository> repositories = names.stream()
+                .map(name -> requireNonBlankString(name, "Repository name").trim())
+                .distinct()
+                .map(name -> requireEditableRepository(name, PAKETSHOP_REPO_DELETE))
+                .toList();
+        final List<String> mountedNames = repositoryService.findMountedRepositoryNames(
+                repositories.stream().map(Repository::getId).toList());
+        if (!mountedNames.isEmpty()) {
+            throw new BusinessValidationException("Abbau nicht möglich, solange das Repo an einem oder mehreren Servern gemountet ist: "
+                    + String.join(", ", mountedNames));
+        }
 
         logCreatedJob(PAKETSHOP_REPO_DELETE, null);
-        jobService.paketshopRepoDelete(PAKETSHOP_REPO_DELETE, repository);
+        jobService.paketshopReposDelete(PAKETSHOP_REPO_DELETE, repositories);
     }
 
     @PostMapping("/create/" + PAKETSHOP_REPO_ATTACH_OWNED_REPO)
@@ -2444,15 +2572,20 @@ public class JobController {
     }
 
     private String requireNewRepositoryName(final Object nameObj) {
+        final String name = requireValidNewRepositoryName(nameObj);
+        if (repositoryService.existsByName(name)) {
+            throw new IllegalArgumentException("Repository " + name + " already exists.");
+        }
+        return name;
+    }
+
+    private String requireValidNewRepositoryName(final Object nameObj) {
         final String name = requireNonBlankString(nameObj, "Repository name").trim();
         if (!name.matches("^[A-Za-z0-9._/!-]+$")) {
             throw new IllegalArgumentException("Repository name contains invalid characters.");
         }
         if (!name.endsWith("-test") && !name.endsWith("-prod")) {
             throw new IllegalArgumentException("Repository name must end with \"-test\" or \"-prod\".");
-        }
-        if (repositoryService.existsByName(name)) {
-            throw new IllegalArgumentException("Repository " + name + " already exists.");
         }
         return name;
     }
@@ -2509,6 +2642,16 @@ public class JobController {
         } else if (reason.length() < 50) {
             log.warn("User {} provided a reason that is too short for a non-Postgres job.", AuthUtils.getUsername());
             throw new IllegalArgumentException("The reason must be at least 50 characters long.");
+        }
+    }
+
+    private void validateMssqlOsVersion(
+            String osVersion, Map<?, ?> serverTypeMap, Map<String, Map<?, ?>> dbParams) {
+        boolean isMssql = (serverTypeMap != null && "MSSQL".equals(serverTypeMap.get("label")))
+                || (dbParams != null && dbParams.containsKey("mssql"));
+        if (isMssql && !"Windows Server 2025".equals(osVersion)) {
+            log.warn("User {} tried to order MSSQL on unsupported OS version {}.", AuthUtils.getUsername(), osVersion);
+            throw new IllegalArgumentException("MSSQL is only available for Windows Server 2025.");
         }
     }
 

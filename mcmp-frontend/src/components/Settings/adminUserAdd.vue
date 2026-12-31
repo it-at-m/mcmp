@@ -21,6 +21,19 @@
             validationRules.notEmptyRule('Der Loginname darf nicht leer sein.'),
           ]"
         />
+        <v-textarea
+          v-if="toAddUser"
+          v-model="adminNotes"
+          label="Begründung"
+          :rules="[
+            validationRules.notEmptyRule(
+              'Die Begründung darf nicht leer sein.'
+            ),
+            (value) =>
+              (value && value.trim().length >= 20) ||
+              'Die Begründung muss mindestens 20 Zeichen enthalten.',
+          ]"
+        />
       </v-form>
     </v-card-text>
     <v-card-actions>
@@ -45,7 +58,7 @@
 import type { AdminUser } from "@/types/AdminUser";
 
 import { mdiClose } from "@mdi/js";
-import { onMounted, ref } from "vue";
+import { onMounted, ref, watch } from "vue";
 
 import userService from "@/api/userService";
 import { useRules } from "@/composables/rules";
@@ -58,6 +71,11 @@ const emit = defineEmits<{
 const validationRules = useRules();
 const form = ref<HTMLFormElement>();
 const toAddUser = ref<AdminUser>();
+const adminNotes = ref("");
+
+watch(toAddUser, () => {
+  adminNotes.value = "";
+});
 
 function saveEdit() {
   form.value?.validate().then((validation: { valid: boolean }) => {
@@ -65,15 +83,18 @@ function saveEdit() {
       const user = toAddUser.value;
       if (!user) return;
       user.admin = true;
+      user.adminNotes = adminNotes.value.trim();
       emit("toAdd", user);
       emit("addDialog", false);
       form.value?.resetValidation();
+      toAddUser.value = undefined;
     }
   });
 }
 
 function cancelAdd() {
   form.value?.resetValidation();
+  toAddUser.value = undefined;
   emit("addDialog", false);
 }
 

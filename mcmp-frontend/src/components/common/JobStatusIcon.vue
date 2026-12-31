@@ -1,6 +1,6 @@
 <template>
   <v-tooltip
-    :text="status ?? ''"
+    :text="tooltipText"
     :disabled="hideTooltip"
   >
     <template #activator="{ props: activatorProps }">
@@ -32,21 +32,45 @@ import {
   mdiCogSync,
   mdiMinusCircle,
   mdiNewBox,
+  mdiProgressClock,
   mdiProgressWrench,
   mdiRedo,
 } from "@mdi/js";
 import { computed } from "vue";
 
+import { getStatusLabel, isIntermediateJobStatus } from "@/util/jobStatus";
+
 const props = defineProps<{
   status: string | null | undefined;
   hideTooltip?: boolean;
+  /**
+   * Marks the value as the overall job status. Intermediate stages such as
+   * "AWX_COMPLETED" are then shown as progress instead of a final success.
+   */
+  overall?: boolean;
 }>();
 
 const upperStatus = computed(() => props.status?.toUpperCase() ?? "");
 
+// Note: this intentionally uses the raw upper case value, because some
+// branches rely on values containing a space (e.g. "NOT EXECUTED").
+const isIntermediateStage = computed(
+  () => props.overall === true && isIntermediateJobStatus(props.status)
+);
+
+const tooltipText = computed(() => {
+  if (isIntermediateStage.value) {
+    return `${getStatusLabel(props.status)} – der Job läuft weiter`;
+  }
+  return getStatusLabel(props.status);
+});
+
 const isSquare = computed(() => upperStatus.value === "NEW");
 
 const icon = computed(() => {
+  // A finished stage inside a still running job must not look finished.
+  if (isIntermediateStage.value) return mdiProgressClock;
+
   switch (upperStatus.value) {
     case "SUCCESSFUL":
     case "AWX_COMPLETED":
@@ -77,6 +101,7 @@ const icon = computed(() => {
     case "AWX_RUNNING":
       return mdiCogSync;
     case "WAITING_FOR_QUICKDISCOVERY":
+    case "WAITING_FOR_DATA_IMPORT":
     case "WAITING_FOR_TAGGING":
     case "WAITING_FOR_AWX_ENABLEMENT":
     case "WAITING_FOR_AWX_CONFIGURATION":
@@ -89,6 +114,8 @@ const icon = computed(() => {
 });
 
 const color = computed(() => {
+  if (isIntermediateStage.value) return "info";
+
   switch (upperStatus.value) {
     case "SUCCESSFUL":
     case "AWX_COMPLETED":
@@ -112,6 +139,7 @@ const color = computed(() => {
     case "WAITING_FOR_INCIDENT_RESOLUTION":
     case "WAITING_FOR_APPROVAL":
     case "WAITING_FOR_QUICKDISCOVERY":
+    case "WAITING_FOR_DATA_IMPORT":
     case "WAITING_FOR_TAGGING":
     case "WAITING_FOR_SERVICE_NOW_ENABLEMENT":
     case "WAITING_FOR_SERVICE_NOW_CONFIGURATION":
@@ -126,6 +154,9 @@ const color = computed(() => {
 });
 
 const backgroundClass = computed(() => {
+  // Intermediate stages keep the plain info color without a colored circle.
+  if (isIntermediateStage.value) return "";
+
   switch (upperStatus.value) {
     case "SUCCESSFUL":
     case "AWX_COMPLETED":
@@ -148,6 +179,7 @@ const backgroundClass = computed(() => {
     case "WAITING_FOR_INCIDENT_RESOLUTION":
     case "WAITING_FOR_APPROVAL":
     case "WAITING_FOR_QUICKDISCOVERY":
+    case "WAITING_FOR_DATA_IMPORT":
     case "WAITING_FOR_TAGGING":
     case "WAITING_FOR_SERVICE_NOW_ENABLEMENT":
     case "WAITING_FOR_SERVICE_NOW_CONFIGURATION":

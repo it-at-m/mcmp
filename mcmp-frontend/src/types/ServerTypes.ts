@@ -84,7 +84,7 @@ export const categorys: {
   windows: {
     mssql: {
       label: "MSSQL",
-      osVersion: [OsVersion.Windows2025, OsVersion.Windows2022],
+      osVersion: [OsVersion.Windows2025],
       kenner: "ds",
       allowedPrefixes: ["cn-"],
       isDb: true,

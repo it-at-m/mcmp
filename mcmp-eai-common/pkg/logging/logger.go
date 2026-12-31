@@ -1,7 +1,10 @@
 package logging
 
 import (
+	"fmt"
 	"log"
+	"strings"
+	"sync/atomic"
 )
 
 // Logger defines the interface for logging operations throughout the application.
@@ -70,36 +73,17 @@ type DebugLogger struct {
 	// This allows DebugLogger to be used anywhere a Logger is expected.
 	Logger
 
-	// debug is an internal flag that controls whether debug messages are actually logged.
-	// When false, DebugPrintf calls are no-ops for optimal performance.
-	// Access is controlled through EnableDebug() and DisableDebug() methods.
-	debug bool
+	// debug controls whether DebugPrintf actually logs. It is an atomic value
+	// because EnableDebug/DisableDebug may be called while other goroutines
+	// (e.g. one per data source) are still logging.
+	debug atomic.Bool
 }
 
 // EnableDebug turns on debug logging for this DebugLogger instance.
-// After calling this method, subsequent calls to DebugPrintf will output messages.
-// This method is safe to call multiple times and from multiple goroutines.
-//
-// Example:
-//
-//	debugLogger.EnableDebug()
-//	debugLogger.DebugPrintf("This message will be logged")
-func (dl *DebugLogger) EnableDebug() {
-	dl.debug = true
-}
+func (dl *DebugLogger) EnableDebug() { dl.debug.Store(true) }
 
 // DisableDebug turns off debug logging for this DebugLogger instance.
-// After calling this method, subsequent calls to DebugPrintf will be silently ignored.
-// This is the default state for new DebugLogger instances.
-// This method is safe to call multiple times and from multiple goroutines.
-//
-// Example:
-//
-//	debugLogger.DisableDebug()
-//	debugLogger.DebugPrintf("This message will NOT be logged")
-func (dl *DebugLogger) DisableDebug() {
-	dl.debug = false
-}
+func (dl *DebugLogger) DisableDebug() { dl.debug.Store(false) }
 
 // DebugPrintf conditionally formats and prints a debug message.
 // The message is only output if debug mode is enabled and the underlying Logger is not nil.
@@ -119,11 +103,8 @@ func (dl *DebugLogger) DisableDebug() {
 //	debugLogger.DebugPrintf("User %s logged in at %s", username, timestamp)
 //	debugLogger.DebugPrintf("Processing %d/%d items", current, total)
 func (dl *DebugLogger) DebugPrintf(format string, args ...interface{}) {
-	// Perform debug flag check first for optimal performance when debugging is disabled
-	// Short-circuit evaluation ensures no formatting work is done when not needed
-	if dl.debug && dl.Logger != nil {
-		// Delegate to the underlying Logger's Printf method for actual output
-		// This maintains consistency with standard logging behavior
+	// Load first: no formatting work happens while debugging is disabled.
+	if dl.debug.Load() && dl.Logger != nil {
 		dl.Printf(format, args...)
 	}
 }
@@ -148,21 +129,44 @@ type StdLoggerWrapper struct {
 	*log.Logger
 }
 
-func (s *StdLoggerWrapper) Info(msg string, args ...any) {
-	s.Printf("INFO: %s %v", msg, args)
+// formatArgs renders slog style key/value pairs as key=value. A dangling key is
+// reported as !BADKEY=..., mirroring slog's own behaviour.
+func formatArgs(args []any) string {
+	var b strings.Builder
+	for i := 0; i < len(args); i += 2 {
+		if b.Len() > 0 {
+			b.WriteByte(' ')
+		}
+		key := strings.TrimSpace(fmt.Sprint(args[i]))
+		if i+1 >= len(args) {
+			b.WriteString("!BADKEY=")
+			b.WriteString(key)
+			continue
+		}
+		b.WriteString(key)
+		b.WriteByte('=')
+		// Writes into a strings.Builder cannot fail, so the error returned by
+		// fmt.Fprint is ignored explicitly.
+		_, _ = fmt.Fprint(&b, args[i+1])
+	}
+	return b.String()
 }
 
-func (s *StdLoggerWrapper) Warn(msg string, args ...any) {
-	s.Printf("WARN: %s %v", msg, args)
+// logf writes one structured record as "LEVEL: msg key=value ...".
+// Previously the args were rendered with %v, which produced an unreadable
+// "[key value]" blob instead of usable key/value pairs.
+func (s *StdLoggerWrapper) logf(level, msg string, args ...any) {
+	if len(args) == 0 {
+		s.Printf("%s: %s", level, msg)
+		return
+	}
+	s.Printf("%s: %s %s", level, msg, formatArgs(args))
 }
 
-func (s *StdLoggerWrapper) Error(msg string, args ...any) {
-	s.Printf("ERROR: %s %v", msg, args)
-}
-
-func (s *StdLoggerWrapper) Debug(msg string, args ...any) {
-	s.Printf("DEBUG: %s %v", msg, args)
-}
+func (s *StdLoggerWrapper) Info(msg string, args ...any)  { s.logf("INFO", msg, args...) }
+func (s *StdLoggerWrapper) Warn(msg string, args ...any)  { s.logf("WARN", msg, args...) }
+func (s *StdLoggerWrapper) Error(msg string, args ...any) { s.logf("ERROR", msg, args...) }
+func (s *StdLoggerWrapper) Debug(msg string, args ...any) { s.logf("DEBUG", msg, args...) }
 
 func (s *StdLoggerWrapper) DebugPrintf(format string, v ...interface{}) {
 	s.Printf("DEBUG: "+format, v...)
@@ -206,6 +210,5 @@ func NewDebugLogger(logger Logger) *DebugLogger {
 	// This follows the principle of secure defaults - debug output must be explicitly enabled
 	return &DebugLogger{
 		Logger: logger,
-		debug:  false, // Start with debug disabled for security and performance
 	}
 }

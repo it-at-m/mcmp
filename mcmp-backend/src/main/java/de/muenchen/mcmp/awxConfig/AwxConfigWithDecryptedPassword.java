@@ -12,4 +12,18 @@ public interface AwxConfigWithDecryptedPassword {
     String getApiEndpoint();
 
     boolean getEnabled();
+
+    Integer getMaxJobsPerMinute();
+
+    Integer getCapacityGreedinessPct();
+
+    Integer getSyntheticPerJobCapacity();
+
+    Integer getMcmpAwxOrganizationId();
+
+    Integer getSelfTestTemplateId();
+
+    String getSelfTestTemplateType();
+
+    boolean getSelfTestEnabled();
 }

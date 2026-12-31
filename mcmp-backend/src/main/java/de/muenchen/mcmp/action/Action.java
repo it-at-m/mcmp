@@ -21,7 +21,7 @@ import org.hibernate.annotations.ColumnTransformer;
 public class Action extends AbstractEntity {
 
     @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "snow_id")
+    @JoinColumn(name = "snow_id", nullable = false)
     @ToString.Exclude
     private SnowConfig snowConfig;
 
@@ -64,13 +64,8 @@ public class Action extends AbstractEntity {
     @Column(name = "enabled", nullable = false)
     private Boolean enabled = false;
 
-    @ColumnDefault("false")
-    @Column(name = "quickdiscovery", nullable = false)
-    private Boolean quickdiscovery = false;
-
-    @ColumnDefault("false")
-    @Column(name = "server_installation", nullable = false)
-    private Boolean serverInstallation = false;
+    @Column(name = "action_deactivation_reason", columnDefinition = "text")
+    private String actionDeactivationReason;
 
     @ColumnDefault("true")
     @Column(name = "change_required", nullable = false)

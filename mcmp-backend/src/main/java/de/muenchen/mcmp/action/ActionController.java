@@ -54,7 +54,7 @@ public class ActionController {
     }
 
     @GetMapping("/enabled")
-    public boolean isActionEnabled(@RequestParam final String actionIdentifier) {
-        return actionService.isActionEnabled(actionIdentifier);
+    public ActionStatusDTO getActionStatus(@RequestParam final String actionIdentifier) {
+        return actionService.getActionStatus(actionIdentifier);
     }
 }

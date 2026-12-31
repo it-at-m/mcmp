@@ -1,5 +1,7 @@
 package de.muenchen.mcmp.job;
 
+import de.muenchen.mcmp.common.ExceptionMessageConstants;
+import de.muenchen.mcmp.common.NotFoundException;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
@@ -17,8 +19,9 @@ import de.muenchen.mcmp.greenit.rightsizing.GreenItRightsizingRepository;
 import de.muenchen.mcmp.greenit.shutdown.GreenItShutdown;
 import de.muenchen.mcmp.greenit.shutdown.GreenItShutdownRepository;
 import de.muenchen.mcmp.infoblox.InfobloxService;
+import de.muenchen.mcmp.job.awx.AwxJobWithNodes;
+import de.muenchen.mcmp.job.awx.JobAwxDetailsDTO;
 import de.muenchen.mcmp.job.incident.JobIncidentSummary;
-import de.muenchen.mcmp.job.node.JobNodeHierarchy;
 import de.muenchen.mcmp.kubernetes.KubernetesCluster;
 import de.muenchen.mcmp.kubernetes.KubernetesClusterRepository;
 import de.muenchen.mcmp.kubernetes.KubernetesNamespace;
@@ -60,6 +63,7 @@ import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
@@ -94,9 +98,7 @@ public class JobService {
         mappings.put("changeStatus", "change_status");
         mappings.put("changeError", "change_error");
         mappings.put("taggingStatus", "tagging_status");
-        mappings.put("taggingError", "tagging_error");
         mappings.put("quickdiscoveryStatus", "quickdiscovery_status");
-        mappings.put("quickdiscoveryError", "quickdiscovery_error");
         mappings.put("title", "title");
         mappings.put("description", "description");
         SORT_MAPPINGS = Collections.unmodifiableMap(mappings);
@@ -128,8 +130,17 @@ public class JobService {
         return jobRepository.findIncidentSummariesByJobId(jobId);
     }
 
-    public List<JobNodeHierarchy> getJobHierarchy(final Long jobId) {
-        return jobRepository.findJobHierarchy(jobId);
+    public List<JobCiDetails> getJobCisByJobId(final Long jobId) {
+        return jobRepository.findJobCisByJobId(jobId);
+    }
+
+    public JobAwxDetailsDTO getAwxJobs(final Long jobId) {
+        final Job job = jobRepository.findById(jobId)
+                .orElseThrow(() -> new NotFoundException(String.format(ExceptionMessageConstants.MSG_NOT_FOUND, jobId)));
+        final List<AwxJobWithNodes> awxJobs = jobRepository.findAwxJobsByJobId(jobId).stream()
+                .map(awxJob -> AwxJobWithNodes.of(awxJob, jobRepository.findAwxNodesByAwxJobId(awxJob.getId())))
+                .toList();
+        return new JobAwxDetailsDTO(job.getAwxStatus().name(), awxJobs);
     }
 
     public List<JobStatistics> getJobStatistics(final LocalDate startDate, final LocalDate endDate) {
@@ -150,6 +161,11 @@ public class JobService {
 
     public List<String> findAllStatusIdentifiers() {
         return jobRepository.findAllStatusIdentifiers();
+    }
+
+    public int getAppserviceJobPage(final Long appserviceId, final Long jobId, final int itemsPerPage) {
+        final long jobsBefore = jobRepository.countJobsBeforeAppserviceJob(appserviceId, jobId);
+        return (int) (jobsBefore / itemsPerPage) + 1;
     }
 
     public Page<? extends JobListBasic> findAllJobsByRole(final int page, final int itemsPerPage, final String sortBy, final boolean sortDesc, final Long jobId, final Long awxJobId, final Instant createdFrom, final Instant createdTo, final Instant changeStartFrom, final Instant changeStartTo, final Long userId, final Long serverId, final Long appserviceId, final List<String> actionIdentifier, final String statusIdentifier, final String awxVariables) {
@@ -1142,10 +1158,10 @@ public class JobService {
     // -----------------------------------------------------------------------------------------------------------------
     // Openshift JOBs
     // -----------------------------------------------------------------------------------------------------------------
-    public void openshiftNamespaceOrder(final Map<String, Object> awxExtraVars, final String openshift_namespace_order_identifier) {
-        final Long appserviceId = Long.valueOf(awxExtraVars.get("appserviceId").toString());
-        final Appservice appservice = getAppserviceOrThrow(appserviceId);
-
+    public void openshiftNamespaceOrder(final Map<String, Object> awxExtraVars,
+                                        final String openshift_namespace_order_identifier,
+                                        final Appservice appservice,
+                                        final KubernetesCluster cluster) {
         final String capAdmins = appservice.getChangeGroup() == null
                 ? ""
                 : appservice.getChangeGroup().getUsers().stream()
@@ -1166,15 +1182,15 @@ public class JobService {
         params.put("cap_logging", awxExtraVars.get("logging"));
         params.put("cap_quayorga", awxExtraVars.get("quayOrga"));
 
-        final KubernetesCluster cluster = findOpenshiftClusterForAppservice(appservice);
+        final String namespaceName = (String) params.get("cap_project");
 
         createJob(openshift_namespace_order_identifier, null, appservice, params, new HashMap<>(), job -> {
-            job.setHostname((String) params.get("cap_project"));
+            job.setHostname(namespaceName);
             job.setKubernetesCluster(cluster);
         });
     }
 
-    private KubernetesCluster findOpenshiftClusterForAppservice(final Appservice appservice) {
+    public KubernetesCluster findOpenshiftClusterForAppservice(final Appservice appservice) {
         final EnvironmentType clusterEnvironment = switch (appservice.getEnvironment()) {
             case C, K -> EnvironmentType.K;
             case P -> EnvironmentType.P;
@@ -1252,6 +1268,11 @@ public class JobService {
             job.setHostname(name);
             job.setRepository(copyFrom);
         });
+    }
+
+    @Transactional
+    public void paketshopReposDelete(final String identifier, final List<Repository> repositories) {
+        repositories.forEach(repository -> paketshopRepoDelete(identifier, repository));
     }
 
     public void paketshopRepoDelete(final String identifier, final Repository repository) {
@@ -1759,9 +1780,9 @@ public class JobService {
         }
         try {
             // Beispiel: "17.09.2025 13:48:00"
-            java.time.format.DateTimeFormatter formatter = java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm:ss");
-            java.time.LocalDateTime startDateTime = java.time.LocalDateTime.parse(startDate, formatter);
-            java.time.LocalDateTime endDateTime = startDateTime.plusMinutes(durationInMinutes);
+            DateTimeFormatter formatter = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm:ss");
+            LocalDateTime startDateTime = LocalDateTime.parse(startDate, formatter);
+            LocalDateTime endDateTime = startDateTime.plusMinutes(durationInMinutes);
             return endDateTime.format(formatter);
         } catch (Exception e) {
             throw new RuntimeException(e);

@@ -11,6 +11,58 @@ import java.util.List;
 
 public interface AppserviceRepository extends JpaRepository<Appservice, Long> {
 
+    // Gemeinsame Sichtbarkeitsregel für die Detailansicht und Links im Green-IT-Vergleich.
+    // Die Abfrage erwartet den Alias "a" für den Anwendungsservice.
+    String DETAIL_VISIBILITY = """
+        (
+            :isAdmin OR :isReadonly OR :hasSecurityRole OR :hasOperatorRole OR :hasNetworkRole
+            OR EXISTS (
+                SELECT 1 FROM cmp."group" g
+                JOIN cmp.group_membership gm ON g.id = gm.group_id
+                JOIN cmp."user" u ON gm.user_id = u.id
+                WHERE g.id = a.change_group_id AND u.username = :username
+            )
+        )
+        """;
+
+    // Entspricht der maximal möglichen Einsparung in AppServiceDetailsGreenIT.vue.
+    // Ausgeschaltete Server werden vollständig und sonst nur kleinere Empfehlungen gezählt.
+    @Query(value = """
+        SELECT CASE WHEN """ + DETAIL_VISIBILITY + """
+               THEN a.id ELSE NULL END AS id,
+               a.name AS name,
+               EXISTS (
+                   SELECT 1 FROM cmp.user_favorite_appservice ufa
+                   JOIN cmp."user" u ON u.id = ufa.user_id
+                   WHERE ufa.appservice_id = a.id AND u.username = :username
+               ) AS "favorite",
+               BOOL_AND(COALESCE(s.power_state = 'poweredOff', FALSE)) AS "onlyPoweredOff",
+               SUM(COALESCE(s.num_cpu, 0)) AS "totalCpu",
+               SUM(COALESCE(s.memory_mb, 0)) AS "totalRamMb",
+               SUM(CASE
+                   WHEN s.power_state = 'poweredOff' THEN COALESCE(s.num_cpu, 0)
+                   WHEN s.num_cpu_recommended > 0 AND s.num_cpu_recommended < s.num_cpu
+                       THEN s.num_cpu - s.num_cpu_recommended
+                   ELSE 0
+               END) AS "savedCpu",
+               SUM(CASE
+                   WHEN s.power_state = 'poweredOff' THEN COALESCE(s.memory_mb, 0)
+                   WHEN s.memory_mb_recommended > 0 AND s.memory_mb_recommended < s.memory_mb
+                       THEN s.memory_mb - s.memory_mb_recommended
+                   ELSE 0
+               END) AS "savedRamMb"
+        FROM cmp.appservice a
+        JOIN cmp.server_assignment sa ON sa.appservice_id = a.id
+        JOIN cmp.server s ON s.id = sa.server_id
+        GROUP BY a.id, a.name
+        """, nativeQuery = true)
+    List<AppserviceGreenItStatistics> findGreenItStatistics(@Param("username") String username,
+                                                            @Param("isAdmin") boolean isAdmin,
+                                                            @Param("isReadonly") boolean isReadonly,
+                                                            @Param("hasSecurityRole") boolean hasSecurityRole,
+                                                            @Param("hasOperatorRole") boolean hasOperatorRole,
+                                                            @Param("hasNetworkRole") boolean hasNetworkRole);
+
     @Query(value = """
     SELECT
         a.id AS id,
@@ -149,21 +201,11 @@ public interface AppserviceRepository extends JpaRepository<Appservice, Long> {
     void removeAppserviceFromFavorites(@Param("appserviceId") Long appserviceId, @Param("username") String username);
 
     @Query(value = """
-            SELECT a.*
-            FROM cmp.appservice a
-            LEFT JOIN cmp."group" g ON a.change_group_id = g.id
-            LEFT JOIN cmp.group_membership gm ON g.id = gm.group_id
-            LEFT JOIN cmp."user" u ON gm.user_id = u.id
-            WHERE a.id = :id
-              AND (
-                :isAdmin
-                OR :isReadonly
-                OR :hasSecurityRole
-                OR :hasOperatorRole
-                OR :hasNetworkRole
-                OR u.username = :username
-              )
-            LIMIT 1
+             SELECT a.*
+             FROM cmp.appservice a
+             WHERE a.id = :id
+               AND """ + DETAIL_VISIBILITY + """
+             LIMIT 1
             """, nativeQuery = true)
     Appservice findVisibleAppserviceById(@Param("username") String username,
                                          @Param("isAdmin") boolean isAdmin,

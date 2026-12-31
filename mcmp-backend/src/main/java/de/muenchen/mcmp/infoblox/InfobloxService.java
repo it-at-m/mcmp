@@ -22,6 +22,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.stream.Collectors;
 
+import static de.muenchen.mcmp.job.JobController.LOADBALANCER_F5;
+
 /**
  * Service responsible for interacting with Infoblox API to perform domain-name-related operations.
  * This service integrates with Infoblox to compute available fully qualified domain names (FQDNs),
@@ -74,7 +76,13 @@ public class InfobloxService {
         }
 
         if (infobloxProperties.isSkipSearch()) {
-            return buildHostname(normalizedPrefix, normalizedApplication, normalizedServerType, appservice.getCurrentEnvironment(), normalizedCustomNumber, normalizedDomain + ".skip.Infoblox");
+            final String hostname = buildHostname(normalizedPrefix, normalizedApplication, normalizedServerType,
+                    appservice.getCurrentEnvironment(), normalizedCustomNumber,
+                    normalizedDomain + ".skip.Infoblox");
+            if (findHostnamesForActiveResourceCreations().contains(hostname.toLowerCase(Locale.ROOT))) {
+                throw new InvalidInputException("Der Hostname '" + hostname + "' ist bereits durch einen aktiven Auftrag reserviert.");
+            }
+            return hostname;
         }
 
         Long infobloxConfigId = null;
@@ -95,7 +103,7 @@ public class InfobloxService {
             throw new InvalidInputException("Ungültige Infoblox Zugangsdaten!");
         }
 
-        final Set<String> blockedFQDNs = findHostnamesForActiveServerInstallations();
+        final Set<String> blockedFQDNs = findHostnamesForActiveResourceCreations();
         final String endpoint = normalizeEndpoint(infobloxConfig.getApiEndpoint()) + "search?_max_results=5000&_return_type=json&_return_fields=name&fqdn~=";
         try (var httpClient = httpClientFactory.createHttpClientWithBasicAuthentication(infobloxConfig.getApiUsername(), infobloxConfig.getApiPassword())) {
             final ArrayList<String> searchFQDNs = new ArrayList<>();
@@ -161,7 +169,12 @@ public class InfobloxService {
         final String fullDnsEntry = normalizedDnsName + "." + domain;
 
         if (infobloxProperties.isSkipSearch()) {
-            return normalizedDnsName + "." + domain + ".skip.infoblox";
+            final String skippedDnsEntry = normalizedDnsName + "." + domain + ".skip.infoblox";
+            if (findHostnamesForActiveResourceCreations().contains(skippedDnsEntry.toLowerCase(Locale.ROOT))) {
+                throw new InvalidInputException(
+                        "Der DNS-Eintrag '" + skippedDnsEntry + "' ist bereits durch einen aktiven Job reserviert.");
+            }
+            return skippedDnsEntry;
         }
 
         final InfobloxConfigWithDecryptedPassword infobloxConfig = infobloxConfigService.findDefaultInfoblox();
@@ -175,7 +188,11 @@ public class InfobloxService {
             throw new InvalidInputException("Ungültige Infoblox Zugangsdaten!");
         }
 
-        final Set<String> blockedFQDNs = findHostnamesForActiveServerInstallations();
+        final Set<String> blockedFQDNs = findHostnamesForActiveResourceCreations();
+        if (blockedFQDNs.contains(fullDnsEntry.toLowerCase(Locale.ROOT))) {
+            throw new InvalidInputException(
+                    "Der DNS-Eintrag '" + fullDnsEntry + "' ist bereits durch einen aktiven Auftrag reserviert.");
+        }
         final String endpoint = normalizeEndpoint(infobloxConfig.getApiEndpoint()) + "search?_max_results=5000&_return_type=json&_return_fields=name&fqdn~=";
 
         try (var httpClient = httpClientFactory.createHttpClientWithBasicAuthentication(infobloxConfig.getApiUsername(), infobloxConfig.getApiPassword())) {
@@ -225,7 +242,7 @@ public class InfobloxService {
                 if (results != null) {
                     for (JsonInfobloxSearch entry : results) {
                         if (entry.getName() != null && !entry.getName().isBlank()) {
-                            fqdns.add(entry.getName());
+                            fqdns.add(entry.getName().toLowerCase(Locale.ROOT));
                         }
                     }
                 }
@@ -264,11 +281,11 @@ public class InfobloxService {
         return prefix + application + serverType + environment + ServernameUtils.formatCustomNumber(serverNumber) + "." + domain;
     }
 
-    // Moved here to avoid circular dependencies with jobService needing InfobloxService to calc fqdn
-    public Set<String> findHostnamesForActiveServerInstallations() {
-        List<String> hostnames = jobRepository.findHostnamesForActiveServerInstallations();
-        return hostnames.stream()
+    // Includes server and load-balancer names because both occupy the same DNS namespace.
+    private Set<String> findHostnamesForActiveResourceCreations() {
+        return jobRepository.findHostnamesForActiveDnsCreations(LOADBALANCER_F5).stream()
                 .filter(Objects::nonNull)
+                .map(hostname -> hostname.toLowerCase(Locale.ROOT))
                 .collect(Collectors.toSet());
     }
 

@@ -1,6 +1,7 @@
 package de.muenchen.mcmp.awxConfig;
 
 import de.muenchen.mcmp.action.ActionRepository;
+import de.muenchen.mcmp.action.AwxTemplateType;
 import de.muenchen.mcmp.configuration.EncryptionProperties;
 import lombok.AllArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -30,6 +31,15 @@ public class AwxConfigService {
                 .apiPassword(awxConfig.getApiPassword())
                 .apiEndpoint(awxConfig.getApiEndpoint())
                 .enabled(awxConfig.getEnabled())
+                .maxJobsPerMinute(awxConfig.getMaxJobsPerMinute())
+                .capacityGreedinessPct(awxConfig.getCapacityGreedinessPct())
+                .syntheticPerJobCapacity(awxConfig.getSyntheticPerJobCapacity())
+                .mcmpAwxOrganizationId(awxConfig.getMcmpAwxOrganizationId())
+                .selfTestTemplateId(awxConfig.getSelfTestTemplateId())
+                .selfTestTemplateType(awxConfig.getSelfTestTemplateType() == null
+                        ? null
+                        : AwxTemplateType.valueOf(awxConfig.getSelfTestTemplateType()))
+                .selfTestEnabled(awxConfig.getSelfTestEnabled())
                 .build();
     }
 
@@ -42,7 +52,16 @@ public class AwxConfigService {
                 awxConfigDTO.apiPassword(),
                 encryptionProperties.getPassphrase(),
                 awxConfigDTO.apiEndpoint(),
-                awxConfigDTO.enabled()
+                awxConfigDTO.enabled(),
+                awxConfigDTO.maxJobsPerMinute() != null ? awxConfigDTO.maxJobsPerMinute() : 20,
+                awxConfigDTO.capacityGreedinessPct() != null ? awxConfigDTO.capacityGreedinessPct() : 80,
+                awxConfigDTO.syntheticPerJobCapacity() != null ? awxConfigDTO.syntheticPerJobCapacity() : 10,
+                awxConfigDTO.mcmpAwxOrganizationId(),
+                awxConfigDTO.selfTestTemplateId(),
+                awxConfigDTO.selfTestTemplateType() != null
+                        ? awxConfigDTO.selfTestTemplateType().name()
+                        : AwxTemplateType.template.name(),
+                awxConfigDTO.selfTestEnabled()
         );
     }
 
@@ -59,11 +78,18 @@ public class AwxConfigService {
         updatedAwxConfig.setId(awxConfigToUpdate.getId());
         updatedAwxConfig.setApiPasswordEncrypted(awxConfigToUpdate.getApiPasswordEncrypted());
 
-        // Can be disabled for maintenance
-//        if (awxConfigToUpdate.isEnabled() && actionRepository.findByAwxConfig_Id(awxConfigToUpdate.getId()).length != 0){
-//            updatedAwxConfig.setEnabled(awxConfigToUpdate.isEnabled());
-//            throw new IllegalArgumentException("Can not be disabled because it is linked to an action.");
-//        }
+        if (updatedAwxConfig.getMaxJobsPerMinute() == null) {
+            updatedAwxConfig.setMaxJobsPerMinute(awxConfigToUpdate.getMaxJobsPerMinute());
+        }
+        if (updatedAwxConfig.getCapacityGreedinessPct() == null) {
+            updatedAwxConfig.setCapacityGreedinessPct(awxConfigToUpdate.getCapacityGreedinessPct());
+        }
+        if (updatedAwxConfig.getSyntheticPerJobCapacity() == null) {
+            updatedAwxConfig.setSyntheticPerJobCapacity(awxConfigToUpdate.getSyntheticPerJobCapacity());
+        }
+        if (updatedAwxConfig.getSelfTestTemplateType() == null) {
+            updatedAwxConfig.setSelfTestTemplateType(awxConfigToUpdate.getSelfTestTemplateType());
+        }
 
         awxConfigRepository.save(updatedAwxConfig);
     }

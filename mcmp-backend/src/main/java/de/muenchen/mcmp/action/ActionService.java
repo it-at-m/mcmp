@@ -63,14 +63,8 @@ public class ActionService {
             updatedAction.setCreateIncidents(true);
         }
 
-        if (actionDTO.snowConfig() == null) {
-            updatedAction.setChangeRequired(false);
-            updatedAction.setSnowConfig(null);
-        } else {
-            final SnowConfig snowConfig = snowConfigRepository.findById(actionDTO.snowConfig().getId())
-                    .orElseThrow(() -> new IllegalArgumentException("Snow-Konfiguration mit ID " + actionDTO.snowConfig().getId() + " existiert nicht."));
-            updatedAction.setSnowConfig(snowConfig);
-        }
+        // every action must reference a ServiceNow configuration; its enabled flag is an operational state only
+        updatedAction.setSnowConfig(resolveRequiredSnowConfig(actionDTO.snowConfig()));
 
         if (CHANGE_TYPE_NORMAL.equalsIgnoreCase(updatedAction.getChangeType())) {
             updatedAction.setChangeTemplate(null);
@@ -88,14 +82,18 @@ public class ActionService {
         updatedAction.setCreatedAt(actionToUpdate.getCreatedAt());
         updatedAction.setIdentifier(actionToUpdate.getIdentifier());
         updatedAction.setVersion(actionToUpdate.getVersion());
-        if (actionDTO.taggingAction() != null && TaggingAction.SERVER.equals(actionDTO.taggingAction())) {
-            updatedAction.setQuickdiscovery(true);
-            updatedAction.setServerInstallation(true);
-        } else {
-            updatedAction.setQuickdiscovery(false);
-            updatedAction.setServerInstallation(false);
-        }
         actionRepository.save(updatedAction);
+    }
+
+    // Resolves the mandatory ServiceNow configuration of an action and rejects missing or unknown entries.
+    // A disabled configuration is accepted on purpose so actions stay valid during a ServiceNow outage.
+    private SnowConfig resolveRequiredSnowConfig(final SnowConfig requested) {
+        if (requested == null || requested.getId() == null) {
+            throw new IllegalArgumentException("Jede Aktion muss einer ServiceNow-Konfiguration zugeordnet sein.");
+        }
+        return snowConfigRepository.findById(requested.getId())
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "Snow-Konfiguration mit ID " + requested.getId() + " existiert nicht."));
     }
 
     @Transactional
@@ -112,9 +110,6 @@ public class ActionService {
         if (!testEnvProperties.isEnabled() || actionDTO.createIncidents() == null) {
             actionToCreate.setCreateIncidents(true);
         }
-        if (actionToCreate.getSnowConfig() == null) {
-            actionToCreate.setChangeRequired(false);
-        }
 
         if (actionDTO.awxJobEnabled()) {
             final AwxConfig awxConfig = awxConfigRepository.findById(actionDTO.awxConfig().getId())
@@ -123,16 +118,10 @@ public class ActionService {
         } else {
             actionToCreate.setAwxConfig(null);
         }
-        if (actionDTO.changeRequired()) {
-            final SnowConfig snowConfig = snowConfigRepository.findById(actionDTO.snowConfig().getId())
-                    .orElseThrow(() -> new IllegalArgumentException("Snow-Konfiguration mit ID " + actionDTO.snowConfig().getId() + " existiert nicht."));
-            actionToCreate.setSnowConfig(snowConfig);
-        } else {
-            actionToCreate.setSnowConfig(null);
-        }
+        // every action must reference a ServiceNow configuration; its enabled flag is an operational state only
+        actionToCreate.setSnowConfig(resolveRequiredSnowConfig(actionDTO.snowConfig()));
         actionRepository.save(actionToCreate);
     }
-
 
     public JsonNode getAwxOrganizations(final Long awxConfigId) {
         final AwxConfigDTO awxConfig = awxConfigService.getAwxDecrypted(awxConfigId);
@@ -217,6 +206,17 @@ public class ActionService {
         ResponseEntity<JsonNode> response = restTemplate.exchange(
                 awxUrl, HttpMethod.GET, entity, JsonNode.class);
         return response.getBody();
+    }
+
+    public ActionStatusDTO getActionStatus(final String actionIdentifier) {
+        final Action action = actionRepository.findByIdentifier(actionIdentifier);
+        if (action == null) {
+            return new ActionStatusDTO(false, null);
+        }
+        if (action.getEnabled()) {
+            return new ActionStatusDTO(true, null);
+        }
+        return new ActionStatusDTO(false, action.getActionDeactivationReason());
     }
 
     public boolean isActionEnabled(final String actionIdentifier) {

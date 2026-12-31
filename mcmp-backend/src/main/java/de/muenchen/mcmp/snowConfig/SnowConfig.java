@@ -5,6 +5,8 @@ import de.muenchen.mcmp.common.AbstractEntity;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Table;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import lombok.Getter;
@@ -58,4 +60,11 @@ public class SnowConfig extends AbstractEntity {
     @ColumnDefault("false")
     @Column(name = "is_default", nullable = false)
     private Boolean isDefault = false;
+
+    @NotNull
+    @Min(1)
+    @Max(1000)
+    @ColumnDefault("20")
+    @Column(name = "max_jobs_per_minute", nullable = false)
+    private Integer maxJobsPerMinute = 20;
 }

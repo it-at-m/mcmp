@@ -2,6 +2,7 @@ package de.muenchen.mcmp.appservice;
 
 import de.muenchen.mcmp.common.OffsetBasedPageRequest;
 import de.muenchen.mcmp.security.AuthUtils;
+import de.muenchen.mcmp.security.UserRoles;
 import de.muenchen.mcmp.server.ServerListExtendedDTO;
 import de.muenchen.mcmp.server.ServerService;
 import org.springframework.context.annotation.Lazy;
@@ -26,6 +27,13 @@ public class AppserviceService {
 
     public List<AppserviceDTO> getAppservices() {
         return repository.findAll().stream().map(appserviceMapper::toDto).toList();
+    }
+
+    public List<AppserviceGreenItStatisticsDTO> getGreenItStatistics() {
+        final UserRoles roles = AuthUtils.getCurrentUserRoles();
+        return repository.findGreenItStatistics(roles.getUsername(), roles.hasAdminRole(), roles.hasReadonlyRole(),
+                roles.hasSecurityRole(), roles.hasOperatorRole(), roles.hasNetworkRole())
+                .stream().map(AppserviceGreenItStatisticsDTO::from).toList();
     }
 
     public Appservice getAppservice(final Long id) {

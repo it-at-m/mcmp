@@ -137,6 +137,7 @@
                   :loading="loadingHistory"
                   :page="currentPage"
                   :items-per-page="currentItemsPerPage"
+                  :job-id-to-expand="historyJobId"
                   @refresh-jobs="fetchHistory"
                   @update:page="handlePageUpdate($event)"
                   @update:items-per-page="handleItemsPerPageUpdate($event)"
@@ -171,7 +172,7 @@ import {
   mdiPencil,
   mdiPlus,
 } from "@mdi/js";
-import { onUnmounted, provide, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, provide, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
 import appserviceService from "@/api/appserviceService";
@@ -189,6 +190,7 @@ import CollapseAllCardsButton from "@/components/common/CollapseAllCardsButton.v
 import CommonAlert from "@/components/common/CommonAlert.vue";
 import DetailPageHeader from "@/components/common/DetailPageHeader.vue";
 import ActionButton from "@/components/Server/ActionButtons/ActionButton.vue";
+import { useAutoRefresh } from "@/composables/useAutoRefresh";
 import { useCollapsibleCards } from "@/composables/useCollapsibleCards";
 import { useScrollRestoration } from "@/composables/useScrollRestoration";
 import { useTabQuerySync } from "@/composables/useTabQuerySync";
@@ -221,7 +223,7 @@ provide("unregisterOpenDialog", () => {
   hasOpenDialog.value = false;
 });
 
-const { allCardsExpanded, toggleAllCards } =
+const { allCardsExpanded, toggleAllCards, setCardExpanded } =
   useCollapsibleCards(tabAppservices);
 useTabQuerySync(tabAppservices);
 useTabQuerySync(appserviceSearch, "search");
@@ -259,6 +261,12 @@ const appserviceShopLinks = [
 
 const route = useRoute();
 const router = useRouter();
+const historyJobId = computed(() => {
+  const queryJobId = route.query.jobId;
+  if (typeof queryJobId !== "string") return null;
+  const jobId = Number(queryJobId);
+  return Number.isSafeInteger(jobId) && jobId > 0 ? jobId : null;
+});
 
 const leftPanelWidth = ref(400);
 const isResizing = ref(false);
@@ -266,15 +274,18 @@ const minWidthPercent = 0.07;
 const maxWidthPercent = 0.35;
 
 function onAppserviceSelected(rows: AppserviceListItem[]) {
+  const query = { ...route.query };
+  delete query.jobId;
+
   const id = rows[0]?.id;
   if (!id) {
-    void router.push({ path: "/appservice", query: route.query });
+    void router.push({ path: "/appservice", query });
     return;
   }
 
   const targetPath = `/appservice/${id}`;
   if (route.path !== targetPath) {
-    void router.push({ path: targetPath, query: route.query });
+    void router.push({ path: targetPath, query });
   }
 }
 
@@ -347,9 +358,16 @@ function fetchHistory(silent = false) {
         currentItemsPerPage.value,
         currentSortBy.value,
         currentSortDesc.value,
-        historyFilters.value
+        historyFilters.value,
+        historyJobId.value
       )
       .then((res) => {
+        if (
+          historyJobId.value !== null &&
+          res.content.some((job) => job.id === historyJobId.value)
+        ) {
+          currentPage.value = res.page.number + 1;
+        }
         history.value = res;
       });
   } else {
@@ -380,6 +398,35 @@ function onHistoryFilters(filters: HistoryFilters) {
   currentPage.value = 1;
   void fetchHistory();
 }
+
+/**
+ * Silent refresh used by the auto refresh timer (analogous to
+ * ServerView.refreshServerData): reloads the selected appservice and,
+ * if the history tab is active, its job list.
+ */
+async function refreshAppserviceData() {
+  const appserviceId = selectedAppservice.value?.id;
+  if (!appserviceId || notFound.value || hasOpenDialog.value) return;
+
+  try {
+    const res = await appserviceService.getAppservice(ref(false), appserviceId);
+    if (res?.id) selectedAppservice.value = res;
+  } catch (error) {
+    console.debug("Auto refresh of appservice details failed:", error);
+  }
+
+  if (tabAppservices.value === "History") {
+    void fetchHistory(true);
+  }
+}
+
+const { start: startAutoRefresh } = useAutoRefresh(() =>
+  refreshAppserviceData()
+);
+
+onMounted(() => {
+  startAutoRefresh();
+});
 
 function startResize(event: MouseEvent | TouchEvent) {
   isResizing.value = true;
@@ -452,6 +499,22 @@ watch(
   },
   { immediate: true }
 );
+
+watch(historyJobId, () => {
+  currentPage.value = 1;
+  if (selectedAppservice.value?.id && tabAppservices.value === "History") {
+    void fetchHistory();
+  }
+});
+
+watch(history, (historyPage) => {
+  const linkedJob = historyPage?.content.find(
+    (job) => job.id === historyJobId.value
+  );
+  if (linkedJob?.awxJobEnabled) {
+    setCardExpanded(`${tabAppservices.value}::AWX`, true);
+  }
+});
 
 watch(tabAppservices, (newTab) => {
   if (selectedAppservice.value?.id && newTab === "History") {

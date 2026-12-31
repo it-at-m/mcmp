@@ -12,9 +12,9 @@ import (
 // Client wraps the universal oauth2client and adds MCMP-specific functionality.
 type Client struct {
 	*oauth2client.Client
-	logger               logging.Logger
-	discoveryBackend     bool
-	oracleServerEndpoint string
+	logger                 logging.Logger
+	discoveryBackend       bool
+	databaseServerEndpoint string
 }
 
 // IsDiscoveryBackend returns true if this client is configured as the discovery source.
@@ -46,26 +46,28 @@ func NewClient(ctx context.Context, config ClientConfig, logger logging.Logger) 
 	}
 
 	return &Client{
-		Client:               base,
-		logger:               logger,
-		discoveryBackend:     config.DiscoveryBackend,
-		oracleServerEndpoint: config.OracleServerEndpoint,
+		Client:                 base,
+		logger:                 logger,
+		discoveryBackend:       config.DiscoveryBackend,
+		databaseServerEndpoint: config.DatabaseServerEndpoint,
 	}, nil
 }
 
-// GetAllOracleServers retrieves a list of all Oracle servers from the MCMP API.
-// It calls the configured OracleServerEndpoint and unmarshals the response into a slice of OracleServer.
-func (c *Client) GetAllOracleServers(ctx context.Context) ([]OracleServer, error) {
-	if c.oracleServerEndpoint == "" {
-		return nil, fmt.Errorf("oracle server endpoint is required but not configured")
+// GetAllDatabaseServers retrieves a list of all Database servers from the MCMP API.
+// It calls the configured DatabaseServerEndpoint and unmarshals the response into a slice of DatabaseServer.
+func (c *Client) GetAllDatabaseServers(ctx context.Context) ([]DatabaseServer, error) {
+	if c.databaseServerEndpoint == "" {
+		return nil, fmt.Errorf("database server endpoint is required but not configured")
 	}
 
-	var servers []OracleServer
-	err := c.GetJSONUnmarshal(ctx, c.oracleServerEndpoint, &servers)
+	var servers []DatabaseServer
+	err := c.GetJSONUnmarshal(ctx, c.databaseServerEndpoint, &servers)
 	if err != nil {
-		return nil, fmt.Errorf("failed to fetch Oracle servers: %w", err)
+		// This method lives in the shared package and is used by several EAIs,
+		// so the message must not name a specific database vendor.
+		return nil, fmt.Errorf("failed to fetch database servers: %w", err)
 	}
 
-	c.logger.DebugPrintf("Retrieved %d Oracle servers from MCMP", len(servers))
+	c.logger.DebugPrintf("Retrieved %d database servers from MCMP", len(servers))
 	return servers, nil
 }

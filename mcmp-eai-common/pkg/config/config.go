@@ -26,19 +26,24 @@ import (
 // The function will return an error if the configuration file
 // cannot be found, read, or parsed successfully.
 func LoadConfig[T any](appname string) (*T, error) {
+	// Use a fresh Viper instance per call instead of the global one, so repeated
+	// invocations (e.g. in tests) cannot leak names and search paths into each
+	// other and remain safe for concurrent use.
+	v := viper.New()
+
 	// Set configuration file name (without extension)
-	viper.SetConfigName(appname)
+	v.SetConfigName(appname)
 
 	// Set configuration file type to TOML format
-	viper.SetConfigType("toml")
+	v.SetConfigType("toml")
 
 	// Add configuration file search paths
 	// These paths are searched in the order they are added
-	viper.AddConfigPath("$HOME/." + appname) // User-specific config in home directory
-	viper.AddConfigPath(".")                 // Current working directory
+	v.AddConfigPath("$HOME/." + appname) // User-specific config in home directory
+	v.AddConfigPath(".")                 // Current working directory
 
 	// Attempt to read the configuration file
-	if err := viper.ReadInConfig(); err != nil {
+	if err := v.ReadInConfig(); err != nil {
 		return nil, fmt.Errorf("config read error: %w", err)
 	}
 
@@ -47,7 +52,7 @@ func LoadConfig[T any](appname string) (*T, error) {
 
 	// Unmarshal the configuration data into the struct
 	// Viper automatically maps TOML keys to struct fields
-	if err := viper.Unmarshal(&cfg); err != nil {
+	if err := v.Unmarshal(&cfg); err != nil {
 		return nil, fmt.Errorf("config unmarshal error: %w", err)
 	}
 	return &cfg, nil

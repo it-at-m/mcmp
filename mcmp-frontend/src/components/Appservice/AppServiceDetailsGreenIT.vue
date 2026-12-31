@@ -1,12 +1,12 @@
 <template>
   <common-card title="Green-IT">
     <template #append-title>
-      <!-- Das Effizienz-Blatt mit Tooltip und Skala -->
+      <!-- Das Effizienz-Symbol mit Tooltip und Skala -->
       <v-tooltip location="top">
         <template #activator="{ props: tooltipProps }">
           <v-icon
             v-bind="tooltipProps"
-            :icon="mdiLeaf"
+            :icon="getEfficiencyIcon(overallLeafColor)"
             :color="overallLeafColor"
             size="24"
             class="ml-1"
@@ -47,7 +47,7 @@
             <template #activator="{ props: tooltipProps }">
               <v-icon
                 v-bind="tooltipProps"
-                :icon="mdiLeaf"
+                :icon="getEfficiencyIcon(cpuLeafColor)"
                 :color="cpuLeafColor"
                 size="20"
                 class="ml-2"
@@ -106,7 +106,7 @@
             <template #activator="{ props: tooltipProps }">
               <v-icon
                 v-bind="tooltipProps"
-                :icon="mdiLeaf"
+                :icon="getEfficiencyIcon(ramLeafColor)"
                 :color="ramLeafColor"
                 size="20"
                 class="ml-2"
@@ -169,7 +169,12 @@
 import type Appservice from "@/types/Appservice.ts";
 import type { ServerListExtended } from "@/types/ServerListExtended.ts";
 
-import { mdiFileExportOutline, mdiInformationOutline, mdiLeaf } from "@mdi/js";
+import {
+  mdiFileExportOutline,
+  mdiInformationOutline,
+  mdiPineTree,
+  mdiPineTreeFire,
+} from "@mdi/js";
 import { computed } from "vue";
 
 import CommonCard from "@/components/common/CommonCard.vue";
@@ -279,12 +284,15 @@ const ramSavingsPercentage = computed(() => {
   return ((totalRamSavingsMb.value / totalRamCurrentMb.value) * 100).toFixed(1);
 });
 
-// --- 5. Farb-Logik für Blätter ---
+// --- 5. Farb- und Symbol-Logik für Ressourceneffizienz ---
 const getLeafColor = (percentage: number) => {
   if (percentage <= 15) return "green";
   if (percentage <= 20) return "orange";
   return "red";
 };
+
+const getEfficiencyIcon = (color: string) =>
+  color === "green" ? mdiPineTree : mdiPineTreeFire;
 
 const cpuLeafColor = computed(() =>
   getLeafColor(Number(cpuSavingsPercentage.value))

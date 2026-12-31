@@ -1,4 +1,5 @@
 import type Appservice from "@/types/Appservice.ts";
+import type { AppserviceGreenItStatistics } from "@/types/AppserviceGreenItStatistics";
 import type AppserviceList from "@/types/AppserviceList.ts";
 import type { Page } from "@/types/Page";
 import type { Ref } from "vue";
@@ -7,6 +8,16 @@ import { apiFetch, defaultResponseHandler, getConfig } from "@/api/fetch-utils";
 import { APPSERVICE_BASE, getApiBase } from "@/constants";
 
 export default {
+  getGreenItStatistics(
+    loading: Ref<boolean>
+  ): Promise<AppserviceGreenItStatistics[]> {
+    return apiFetch<AppserviceGreenItStatistics[]>(
+      `${getApiBase()}${APPSERVICE_BASE}/green-it-statistics`,
+      {},
+      loading
+    );
+  },
+
   getAppservices(
     loading: Ref<boolean>,
     offset: number,

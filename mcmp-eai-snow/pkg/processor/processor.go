@@ -1,17 +1,16 @@
 package processor
 
 import (
-	"encoding/json"
+	"context"
 	"fmt"
-	"log"
-	"os"
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/it-at-m/mcmp/mcmp-eai-common/pkg/client/snow"
-	"github.com/it-at-m/mcmp/mcmp-eai-snow/pkg/clients/mcmp"
+	"github.com/it-at-m/mcmp/mcmp-eai-common/pkg/logging"
 )
 
 // SnowClientInterface defines the contract for ServiceNow client operations.
@@ -49,9 +48,74 @@ type SnowClientInterface interface {
 	GetCmdbCiDbMSSQLInstance() ([]snow.ConfigurationItemWithAppServices, error)
 	GetDbInstanceToServerMapping() (map[string]map[string]struct{}, error)
 	GetOraclePdbToServerMapping() (map[string]map[string]struct{}, map[string]map[string]struct{}, error)
+}
 
-	// EnableDebug activates debug logging for the ServiceNow client
-	EnableDebug()
+const defaultRequestTimeout = 300 * time.Second
+
+var (
+	ErrOAuthUrlRequired          = fmt.Errorf("ServiceNow OAuth URL is required")
+	ErrOAuthClientIdRequired     = fmt.Errorf("ServiceNow OAuth client ID is required")
+	ErrOAuthClientSecretRequired = fmt.Errorf("ServiceNow OAuth client secret is required")
+	ErrApiEndpointRequired       = fmt.Errorf("ServiceNow API endpoint is required")
+	ErrProxyUrlRequired          = fmt.Errorf("ServiceNow proxy URL is required")
+)
+
+// Config describes one ServiceNow source and implements runner.SourceConfig.
+// The mapstructure tags keep the historical TOML layout of the [SERVICENOW] section.
+type Config struct {
+	Enabled               *bool  `mapstructure:"Enabled"`
+	Debug                 bool   `mapstructure:"Debug"`
+	OAuthUrl              string `mapstructure:"OAuthUrl"`
+	OAuthClientId         string `mapstructure:"OAuthClientId"`
+	OAuthClientSecret     string `mapstructure:"OAuthClientSecret"`
+	ApiEndpoint           string `mapstructure:"ApiEndpoint"`
+	ProxyUrl              string `mapstructure:"ProxyUrl"`
+	RequestTimeoutSeconds int    `mapstructure:"RequestTimeoutSeconds"`
+}
+
+// IsEnabled returns true when Enabled is not set (nil) or explicitly true, so
+// existing TOMLs without an Enabled key keep working as before.
+func (c Config) IsEnabled() bool { return c.Enabled == nil || *c.Enabled }
+
+func (c Config) Validate() error {
+	if !c.IsEnabled() {
+		return nil
+	}
+	switch {
+	case c.OAuthUrl == "":
+		return ErrOAuthUrlRequired
+	case c.OAuthClientId == "":
+		return ErrOAuthClientIdRequired
+	case c.OAuthClientSecret == "":
+		return ErrOAuthClientSecretRequired
+	case c.ApiEndpoint == "":
+		return ErrApiEndpointRequired
+	case c.ProxyUrl == "":
+		return ErrProxyUrlRequired
+	}
+	if c.RequestTimeoutSeconds < 0 {
+		return fmt.Errorf("SERVICENOW.RequestTimeoutSeconds must not be negative")
+	}
+	return nil
+}
+
+// ToSnowClientConfig converts the TOML configuration into the common snow client config.
+func (c Config) ToSnowClientConfig() snow.ClientConfig {
+	timeout := time.Duration(c.RequestTimeoutSeconds) * time.Second
+	if timeout <= 0 {
+		timeout = defaultRequestTimeout
+	}
+	return snow.ClientConfig{
+		Debug:           c.Debug,
+		AuthServerURL:   c.OAuthUrl,
+		ClientID:        c.OAuthClientId,
+		ClientSecret:    c.OAuthClientSecret,
+		ApiEndpoint:     c.ApiEndpoint,
+		ProxyURL:        c.ProxyUrl,
+		EnableTLSVerify: true,
+		RequestTimeout:  timeout,
+		Scopes:          []string{},
+	}
 }
 
 type (
@@ -63,62 +127,67 @@ type (
 		snowClient SnowClientInterface
 
 		// userMap stores processed users indexed by their system ID to prevent duplicates
-		userMap map[string]*mcmp.User
+		userMap map[string]*User
 
 		// groupMap stores processed groups indexed by their system ID to prevent duplicates
-		groupMap map[string]*mcmp.Group
+		groupMap map[string]*Group
 
 		// ciMap stores processed configuration items indexed by their system ID to prevent duplicates
-		ciMap map[string]*mcmp.ServerCI
+		ciMap map[string]*ServerCI
 
 		// appServices holds the final list of processed application services
-		appServices []mcmp.AppService
+		appServices []AppService
 
-		k8sClusters         map[string]*mcmp.KubernetesClusterCI
-		storageServers      map[string]*mcmp.ServerCI
-		storageVolumes      map[string]*mcmp.StorageCI
-		storageQTrees       map[string]*mcmp.StorageCI
-		storageAccounts     map[string]*mcmp.CloudObjectCI
-		storageBuckets      map[string]*mcmp.CloudObjectCI
-		lbServices          map[string]*mcmp.LbServiceCI
-		packageRepositories map[string]*mcmp.PackageRepositoryCI
-		dbInstances         map[string]*mcmp.DatabaseCI
-		dbPdbInstances      map[string]*mcmp.DatabaseCI
+		k8sClusters         map[string]*KubernetesClusterCI
+		storageServers      map[string]*ServerCI
+		storageVolumes      map[string]*StorageCI
+		storageQTrees       map[string]*StorageCI
+		storageAccounts     map[string]*CloudObjectCI
+		storageBuckets      map[string]*CloudObjectCI
+		lbServices          map[string]*LbServiceCI
+		packageRepositories map[string]*PackageRepositoryCI
+		dbInstances         map[string]*DatabaseCI
+		dbPdbInstances      map[string]*DatabaseCI
 		lockedShutdownMap   map[string]string
 		lockedRightsizeMap  map[string]string
-		// debug controls whether debug logging is enabled
-		debug bool
+		// logger carries the structured logger shared with the runner
+		logger logging.Logger
 	}
 )
 
-// NewServiceProcessor creates a new instance of ServiceProcessor with initialized maps.
-// The processor uses dependency injection for the ServiceNow client to improve testability.
-//
-// Parameters:
-//   - snowClient: Implementation of SnowClientInterface for ServiceNow API access
-//   - debug: Boolean flag to enable/disable debug logging
-//
-// Returns:
-//   - *ServiceProcessor: Fully initialized processor ready for data processing
-func NewServiceProcessor(snowClient SnowClientInterface, debug bool) *ServiceProcessor {
+// NewServiceProcessor creates a ServiceProcessor for an already constructed client.
+// It is the injection point for tests; production code uses NewProcessor.
+func NewServiceProcessor(snowClient SnowClientInterface, logger logging.Logger) *ServiceProcessor {
+	if logger == nil {
+		logger = logging.NewNoOpLogger()
+	}
 	return &ServiceProcessor{
 		snowClient:          snowClient,
-		userMap:             make(map[string]*mcmp.User),
-		groupMap:            make(map[string]*mcmp.Group),
-		ciMap:               make(map[string]*mcmp.ServerCI),
-		k8sClusters:         make(map[string]*mcmp.KubernetesClusterCI),
-		storageServers:      make(map[string]*mcmp.ServerCI),
-		storageVolumes:      make(map[string]*mcmp.StorageCI),
-		storageQTrees:       make(map[string]*mcmp.StorageCI),
-		storageAccounts:     make(map[string]*mcmp.CloudObjectCI),
-		storageBuckets:      make(map[string]*mcmp.CloudObjectCI),
-		lbServices:          make(map[string]*mcmp.LbServiceCI),
-		packageRepositories: make(map[string]*mcmp.PackageRepositoryCI),
-		dbInstances:         make(map[string]*mcmp.DatabaseCI),
-		dbPdbInstances:      make(map[string]*mcmp.DatabaseCI),
-		appServices:         make([]mcmp.AppService, 0),
-		debug:               debug,
+		userMap:             make(map[string]*User),
+		groupMap:            make(map[string]*Group),
+		ciMap:               make(map[string]*ServerCI),
+		k8sClusters:         make(map[string]*KubernetesClusterCI),
+		storageServers:      make(map[string]*ServerCI),
+		storageVolumes:      make(map[string]*StorageCI),
+		storageQTrees:       make(map[string]*StorageCI),
+		storageAccounts:     make(map[string]*CloudObjectCI),
+		storageBuckets:      make(map[string]*CloudObjectCI),
+		lbServices:          make(map[string]*LbServiceCI),
+		packageRepositories: make(map[string]*PackageRepositoryCI),
+		dbInstances:         make(map[string]*DatabaseCI),
+		dbPdbInstances:      make(map[string]*DatabaseCI),
+		appServices:         make([]AppService, 0),
+		logger:              logger,
 	}
+}
+
+// NewProcessor builds the ServiceNow client from the configuration and returns a Processor.
+func NewProcessor(cfg Config, logger logging.Logger) (*ServiceProcessor, error) {
+	snowClient, err := snow.NewClient(cfg.ToSnowClientConfig())
+	if err != nil {
+		return nil, fmt.Errorf("failed to create ServiceNow client: %w", err)
+	}
+	return NewServiceProcessor(snowClient, logger), nil
 }
 
 // ProcessAppServices is the main orchestration method that processes all ServiceNow application services.
@@ -138,7 +207,7 @@ func NewServiceProcessor(snowClient SnowClientInterface, debug bool) *ServicePro
 //
 // Returns:
 //   - error: nil on success, or an error describing what went wrong
-func (sp *ServiceProcessor) ProcessAppServices() error {
+func (sp *ServiceProcessor) ProcessAppServices(ctx context.Context) error {
 	var err error
 	err = sp.ProcessKubernetesNamespaces()
 	if err != nil {
@@ -183,11 +252,11 @@ func (sp *ServiceProcessor) ProcessAppServices() error {
 
 	sp.lockedShutdownMap, err = sp.snowClient.GetLockedShutdown()
 	if err != nil {
-		log.Printf("Error loading locked shutdown data: %v", err)
+		sp.logger.Warn("Error loading locked shutdown data", logging.KeyError, err)
 	}
 	sp.lockedRightsizeMap, err = sp.snowClient.GetLockedRightsize()
 	if err != nil {
-		log.Printf("Error loading locked rightsizing data: %v", err)
+		sp.logger.Warn("Error loading locked rightsizing data", logging.KeyError, err)
 	}
 
 	snowVMwareInstances, err := sp.snowClient.GetVMwareInstanceData()
@@ -232,6 +301,9 @@ func (sp *ServiceProcessor) ProcessAppServices() error {
 
 	// Process each application service and its dependencies
 	for _, snowAppService := range snowAppServices {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		sp.debugPrintf("Processing app service: %s (Number: %s)", snowAppService.Name, snowAppService.Number)
 
 		// Process the service owner user if present
@@ -322,7 +394,7 @@ func (sp *ServiceProcessor) processAssignmentGroup(assignmentGroup string) error
 	}
 
 	// Create MCMP group structure with processed data
-	group := mcmp.Group{
+	group := Group{
 		SysID:   foundationData.SysID,
 		Name:    foundationData.Name,
 		Manager: managerSysID,
@@ -431,8 +503,8 @@ func (sp *ServiceProcessor) processCIsForAppService(appServiceNumber string) ([]
 //
 // Returns:
 //   - mcmp.User: Converted user in MCMP format
-func (sp *ServiceProcessor) convertSnowUserToMcmpUser(snowUser snow.User) mcmp.User {
-	return mcmp.User{
+func (sp *ServiceProcessor) convertSnowUserToMcmpUser(snowUser snow.User) User {
+	return User{
 		SysID:      snowUser.SysID,
 		UserID:     snowUser.UserID,
 		Department: snowUser.Department,
@@ -441,10 +513,10 @@ func (sp *ServiceProcessor) convertSnowUserToMcmpUser(snowUser snow.User) mcmp.U
 	}
 }
 
-func (sp *ServiceProcessor) convertConfigurationItemWithAppServicesToMcmoCI(configurationItemWithAppServices snow.ConfigurationItemWithAppServices) mcmp.ServerCI {
+func (sp *ServiceProcessor) convertConfigurationItemWithAppServicesToMcmoCI(configurationItemWithAppServices snow.ConfigurationItemWithAppServices) ServerCI {
 	rawCI := configurationItemWithAppServices.RawCI
 	sysID := configurationItemWithAppServices.GetSysID()
-	mcmpCI := mcmp.ServerCI{
+	mcmpCI := ServerCI{
 		Name:           configurationItemWithAppServices.GetName(),
 		SysID:          sysID,
 		SysClassName:   configurationItemWithAppServices.GetSysClassName(),
@@ -502,8 +574,8 @@ func (sp *ServiceProcessor) convertConfigurationItemWithAppServicesToMcmoCI(conf
 // This conversion maps ServiceNow CMDB fields to their MCMP equivalents, preserving
 // essential infrastructure information for asset management and monitoring.
 // It also enriches the CI with locked status information for Shutdown and Rightsizing.
-func (sp *ServiceProcessor) convertSnowCIToMcmpCI(snowCI snow.CmdbCi) mcmp.ServerCI {
-	mcmpCI := mcmp.ServerCI{
+func (sp *ServiceProcessor) convertSnowCIToMcmpCI(snowCI snow.CmdbCi) ServerCI {
+	mcmpCI := ServerCI{
 		Name:           snowCI.Name,
 		SysID:          snowCI.SysId,
 		SerialNumber:   snowCI.SerialNumber,
@@ -545,8 +617,8 @@ func (sp *ServiceProcessor) convertSnowCIToMcmpCI(snowCI snow.CmdbCi) mcmp.Serve
 //
 // Returns:
 //   - mcmp.AppService: Converted application service in MCMP format
-func (sp *ServiceProcessor) convertSnowAppServiceToMcmpAppService(snowAppService snow.AppService, ciSysIDs []string) mcmp.AppService {
-	return mcmp.AppService{
+func (sp *ServiceProcessor) convertSnowAppServiceToMcmpAppService(snowAppService snow.AppService, ciSysIDs []string) AppService {
+	return AppService{
 		SysID:                  snowAppService.SysID,
 		Name:                   snowAppService.Name,
 		Number:                 snowAppService.Number,
@@ -567,52 +639,21 @@ func (sp *ServiceProcessor) convertSnowAppServiceToMcmpAppService(snowAppService
 // Parameters:
 //   - format: Printf-style format string
 //   - a: Variable arguments for format string substitution
-func (sp *ServiceProcessor) debugPrintf(format string, a ...interface{}) {
-	if sp.debug {
-		log.Printf(format, a...)
-	}
+func (sp *ServiceProcessor) debugPrintf(format string, a ...any) {
+	sp.logger.Debug(fmt.Sprintf(format, a...))
 }
 
 // GetSnowData aggregates all processed data into a single MCMP SnowData structure.
 // This method converts the internal maps to slices for JSON serialization and export.
 // It's the primary method for retrieving the complete processed dataset.
 //
+// The result is sorted deterministically (users by user_id, everything else by
+// name) so that two exports can be compared with a plain diff.
+//
 // Returns:
 //   - mcmp.SnowData: Complete dataset containing all processed users, groups, CIs, and app services
-func (sp *ServiceProcessor) GetSnowData() mcmp.SnowData {
-	storageVolumes := mapToSlice(sp.storageVolumes)
-	storageQTrees := mapToSlice(sp.storageQTrees)
-	databaseInstances := mapToSlice(sp.dbInstances)
-	databasePdbInstances := mapToSlice(sp.dbPdbInstances)
-
-	// Sort helper for StorageCI
-	sortCIs := func(cis []mcmp.StorageCI) {
-		sort.Slice(cis, func(i, j int) bool {
-			if cis[i].VolumeID != cis[j].VolumeID {
-				return cis[i].VolumeID < cis[j].VolumeID
-			}
-			return cis[i].QTreeID < cis[j].QTreeID
-		})
-	}
-
-	sortCIs(storageVolumes)
-	sortCIs(storageQTrees)
-
-	sort.Slice(databaseInstances, func(i, j int) bool {
-		if databaseInstances[i].SysClass != databaseInstances[j].SysClass {
-			return databaseInstances[i].SysClass < databaseInstances[j].SysClass
-		}
-		return databaseInstances[i].Name < databaseInstances[j].Name
-	})
-
-	sort.Slice(databasePdbInstances, func(i, j int) bool {
-		if databasePdbInstances[i].SysClass != databasePdbInstances[j].SysClass {
-			return databasePdbInstances[i].SysClass < databasePdbInstances[j].SysClass
-		}
-		return databasePdbInstances[i].Name < databasePdbInstances[j].Name
-	})
-
-	return mcmp.SnowData{
+func (sp *ServiceProcessor) GetSnowData() SnowData {
+	data := SnowData{
 		Users:                  mapToSlice(sp.userMap),
 		Groups:                 mapToSlice(sp.groupMap),
 		CmdbCIs:                mapToSlice(sp.ciMap),
@@ -625,49 +666,22 @@ func (sp *ServiceProcessor) GetSnowData() mcmp.SnowData {
 		StorageBucketCIs:       mapToSlice(sp.storageBuckets),
 		LbServiceCI:            mapToSlice(sp.lbServices),
 		PackageRepositoryCIs:   mapToSlice(sp.packageRepositories),
-		DatabaseInstanceCIs:    databaseInstances,
-		DatabasePdbInstanceCIs: databasePdbInstances,
+		DatabaseInstanceCIs:    mapToSlice(sp.dbInstances),
+		DatabasePdbInstanceCIs: mapToSlice(sp.dbPdbInstances),
 	}
+	sortSnowData(&data)
+	return data
 }
 
-// ExportSnowDataAsJSON exports all processed data as a formatted JSON string.
-// The JSON is indented for human readability and can be used for API calls or file export.
-//
-// Returns:
-//   - string: JSON representation of all processed data
-//   - error: nil on success, or an error if JSON marshaling fails
-func (sp *ServiceProcessor) ExportSnowDataAsJSON() (string, error) {
-	snowData := sp.GetSnowData()
-	jsonData, err := json.MarshalIndent(snowData, "", "  ")
-	if err != nil {
-		return "", fmt.Errorf("error during JSON marshal: %w", err)
+// Fetch loads all ServiceNow data and returns it as a single export document.
+// The common runner injects the metadata and hands the payload to the file/HTTP
+// datasource, so the processor no longer serializes or writes anything itself.
+func (sp *ServiceProcessor) Fetch(ctx context.Context) (*SnowData, error) {
+	if err := sp.ProcessAppServices(ctx); err != nil {
+		return nil, err
 	}
-	return string(jsonData), nil
-}
-
-// ExportSnowDataToFile exports all processed data to a JSON file.
-// This method is useful for data persistence, backup, or integration with external systems.
-//
-// Parameters:
-//   - filename: Path and name of the file to create/overwrite
-//
-// Returns:
-//   - error: nil on success, or an error if JSON creation or file writing fails
-func (sp *ServiceProcessor) ExportSnowDataToFile(filename string) error {
-	// Generate JSON representation of the data
-	jsonString, err := sp.ExportSnowDataAsJSON()
-	if err != nil {
-		return fmt.Errorf("error creating JSON: %w", err)
-	}
-
-	// Write JSON data to file with appropriate permissions (owner read/write, group/others read)
-	err = os.WriteFile(filename, []byte(jsonString), 0o644)
-	if err != nil {
-		return fmt.Errorf("error writing file %s: %w", filename, err)
-	}
-
-	sp.debugPrintf("SnowData successfully exported to file %s", filename)
-	return nil
+	data := sp.GetSnowData()
+	return &data, nil
 }
 
 // GetAppServices returns the list of processed application services.
@@ -675,19 +689,19 @@ func (sp *ServiceProcessor) ExportSnowDataToFile(filename string) error {
 //
 // Returns:
 //   - []mcmp.AppService: List of processed application services
-func (sp *ServiceProcessor) GetAppServices() []mcmp.AppService {
+func (sp *ServiceProcessor) GetAppServices() []AppService {
 	return sp.appServices
 }
 
-func (sp *ServiceProcessor) GetUserMap() map[string]*mcmp.User {
+func (sp *ServiceProcessor) GetUserMap() map[string]*User {
 	return sp.userMap
 }
 
-func (sp *ServiceProcessor) GetGroupMap() map[string]*mcmp.Group {
+func (sp *ServiceProcessor) GetGroupMap() map[string]*Group {
 	return sp.groupMap
 }
 
-func (sp *ServiceProcessor) GetCIMap() map[string]*mcmp.ServerCI {
+func (sp *ServiceProcessor) GetCIMap() map[string]*ServerCI {
 	return sp.ciMap
 }
 
@@ -719,7 +733,7 @@ func (sp *ServiceProcessor) ProcessKubernetesNamespaces() error {
 
 		cluster, exists := sp.k8sClusters[clusterSysID]
 		if !exists {
-			cluster = &mcmp.KubernetesClusterCI{
+			cluster = &KubernetesClusterCI{
 				Name:                 sp.getStringValue(res, "cluster.name"),
 				SysID:                sp.getStringValue(res, "cluster.sys_id"),
 				SysClass:             sp.getStringValue(res, "cluster.sys_class_name"),
@@ -737,7 +751,7 @@ func (sp *ServiceProcessor) ProcessKubernetesNamespaces() error {
 			parts := strings.Split(k8sUID, " ")
 			k8sUID = parts[0]
 		}
-		ns := mcmp.KubernetesNamespaceCI{
+		ns := KubernetesNamespaceCI{
 			Name:                 data.GetName(),
 			SysID:                sysID,
 			SysClass:             data.GetSysClassName(),
@@ -766,7 +780,7 @@ func (sp *ServiceProcessor) ProcessStorageServers() error {
 		if sysID == "" {
 			continue
 		}
-		storageServerCI := &mcmp.ServerCI{
+		storageServerCI := &ServerCI{
 			Name:                 data.GetName(),
 			SysID:                sysID,
 			SysClassName:         data.GetSysClassName(),
@@ -804,7 +818,7 @@ func (sp *ServiceProcessor) ProcessStorageVolumes() error {
 				qTreeID = parts[1]
 			}
 			if len(parts) < 2 {
-				fmt.Printf("Invalid volume ID format %s, sys_id %s\n", volumeID, sysID)
+				sp.logger.Warn("Invalid volume ID format", "volume_id", volumeID, "sys_id", sysID)
 			}
 		}
 
@@ -814,7 +828,7 @@ func (sp *ServiceProcessor) ProcessStorageVolumes() error {
 			continue
 		}
 
-		storageVolumeCI := &mcmp.StorageCI{
+		storageVolumeCI := &StorageCI{
 			Name:                 data.GetName(),
 			SysID:                sysID,
 			SysClass:             data.GetSysClassName(),
@@ -857,7 +871,7 @@ func (sp *ServiceProcessor) ProcessStorageQTree() error {
 				qTreeID = parts[1]
 			}
 			if len(parts) < 2 {
-				fmt.Printf("Invalid volume ID format %s, sys_id %s\n", volumeID, sysID)
+				sp.logger.Warn("Invalid volume ID format", "volume_id", volumeID, "sys_id", sysID)
 			}
 		}
 
@@ -867,7 +881,7 @@ func (sp *ServiceProcessor) ProcessStorageQTree() error {
 			continue
 		}
 
-		storageQTreeCI := &mcmp.StorageCI{
+		storageQTreeCI := &StorageCI{
 			Name:                 data.GetName(),
 			SysID:                sysID,
 			SysClass:             data.GetSysClassName(),
@@ -898,7 +912,7 @@ func (sp *ServiceProcessor) ProcessStorageS3Accounts() error {
 		if sysID == "" {
 			continue
 		}
-		tenant := &mcmp.CloudObjectCI{
+		tenant := &CloudObjectCI{
 			SysID:             sysID,
 			Name:              sp.getStringValue(res, "configuration_item.name"),
 			SysClass:          sp.getStringValue(res, "configuration_item.sys_class_name"),
@@ -921,7 +935,7 @@ func (sp *ServiceProcessor) ProcessStorageS3Buckets() error {
 		if sysID == "" {
 			continue
 		}
-		bucket := &mcmp.CloudObjectCI{
+		bucket := &CloudObjectCI{
 			SysID:             sysID,
 			Name:              sp.getStringValue(res, "configuration_item.name"),
 			SysClass:          sp.getStringValue(res, "configuration_item.sys_class_name"),
@@ -942,7 +956,7 @@ func (sp *ServiceProcessor) ProcessLbServices() error {
 
 	for _, data := range dataList {
 		sysID := data.GetSysID()
-		lbServiceCI := &mcmp.LbServiceCI{
+		lbServiceCI := &LbServiceCI{
 			Name:                 data.GetName(),
 			SysID:                sysID,
 			SysClass:             data.GetSysClassName(),
@@ -965,7 +979,7 @@ func (sp *ServiceProcessor) ProcessPackageRepositories() error {
 
 	for _, data := range dataList {
 		sysID := data.GetSysID()
-		packageRepositoryCI := &mcmp.PackageRepositoryCI{
+		packageRepositoryCI := &PackageRepositoryCI{
 			Name:                 data.GetName(),
 			SysID:                sysID,
 			SysClass:             data.GetSysClassName(),
@@ -1059,9 +1073,9 @@ func (sp *ServiceProcessor) ProcessDatabasePdbInstances() error {
 	return nil
 }
 
-func (sp *ServiceProcessor) createDatabaseCI(data snow.ConfigurationItemWithAppServices) *mcmp.DatabaseCI {
+func (sp *ServiceProcessor) createDatabaseCI(data snow.ConfigurationItemWithAppServices) *DatabaseCI {
 	res := data.RawCI
-	dbInstance := &mcmp.DatabaseCI{
+	dbInstance := &DatabaseCI{
 		Name:                  data.GetName(),
 		SysID:                 data.GetSysID(),
 		SysClass:              data.GetSysClassName(),
@@ -1075,7 +1089,6 @@ func (sp *ServiceProcessor) createDatabaseCI(data snow.ConfigurationItemWithAppS
 		Sid:                   sp.getStringValue(res, "sid"),
 		ConfigFile:            sp.getStringValue(res, "config_file"),
 		InstanceName:          sp.getStringValue(res, "instance_name"),
-		PFile:                 sp.getStringValue(res, "pfile"),
 		AppServiceNumbers:     data.GetAppServiceNumbers(),
 	}
 
@@ -1086,7 +1099,7 @@ func (sp *ServiceProcessor) createDatabaseCI(data snow.ConfigurationItemWithAppS
 }
 
 // parseOraclePFile extracts protocol, host and port from an Oracle pfile/connection descriptor string.
-func (sp *ServiceProcessor) parseOraclePFile(db *mcmp.DatabaseCI) {
+func (sp *ServiceProcessor) parseOraclePFile(db *DatabaseCI) {
 	// Common Oracle descriptor patterns: (PROTOCOL=tcp), (HOST=myhost), (PORT=1521)
 	protocolRegex := regexp.MustCompile(`(?i)PROTOCOL\s*=\s*([^)\s]+)`)
 	hostRegex := regexp.MustCompile(`(?i)HOST\s*=\s*([^)\s]+)`)
@@ -1131,4 +1144,106 @@ func mapToSlice[T any](m map[string]*T) []T {
 		}
 	}
 	return s
+}
+
+// sortByName orders the given slice by name and falls back to the sys_id when two
+// names are equal. Both keys must be deterministic to keep the exported JSON
+// stable, so that a diff between two exports only shows real data changes.
+func sortByName[T any](items []T, name, sysID func(T) string) {
+	sort.SliceStable(items, func(i, j int) bool {
+		ni, nj := name(items[i]), name(items[j])
+		if ni != nj {
+			return ni < nj
+		}
+		return sysID(items[i]) < sysID(items[j])
+	})
+}
+
+// sortStrings sorts reference lists such as members or app service numbers in
+// place. Those lists are sets, so a fixed order is safe and makes the JSON
+// diffable.
+func sortStrings(items []string) {
+	sort.Strings(items)
+}
+
+// sortSnowData brings every collection of the export document into a
+// deterministic order: users are sorted by user_id, all other entities by name.
+// Nested collections and reference slices are sorted as well.
+func sortSnowData(data *SnowData) {
+	// Users are identified by their login name (user_id), not by their display name.
+	sortByName(data.Users, func(u User) string { return u.UserID }, func(u User) string { return u.SysID })
+
+	sortByName(data.Groups, func(g Group) string { return g.Name }, func(g Group) string { return g.SysID })
+	sortByName(data.CmdbCIs, func(ci ServerCI) string { return ci.Name }, func(ci ServerCI) string { return ci.SysID })
+	sortByName(data.StorageServerCIs, func(ci ServerCI) string { return ci.Name }, func(ci ServerCI) string { return ci.SysID })
+	sortByName(data.AppServices, func(a AppService) string { return a.Name }, func(a AppService) string { return a.SysID })
+	sortByName(data.KubernetesClusterCIs, func(c KubernetesClusterCI) string { return c.Name }, func(c KubernetesClusterCI) string { return c.SysID })
+	sortByName(data.StorageVolumeCIs, func(s StorageCI) string { return s.Name }, func(s StorageCI) string { return s.SysID })
+	sortByName(data.StorageQTreeCIs, func(s StorageCI) string { return s.Name }, func(s StorageCI) string { return s.SysID })
+	sortByName(data.StorageAccountCIs, func(s CloudObjectCI) string { return s.Name }, func(s CloudObjectCI) string { return s.SysID })
+	sortByName(data.StorageBucketCIs, func(s CloudObjectCI) string { return s.Name }, func(s CloudObjectCI) string { return s.SysID })
+	sortByName(data.LbServiceCI, func(l LbServiceCI) string { return l.Name }, func(l LbServiceCI) string { return l.SysID })
+	sortByName(data.PackageRepositoryCIs, func(p PackageRepositoryCI) string { return p.Name }, func(p PackageRepositoryCI) string { return p.SysID })
+	sortByName(data.DatabaseInstanceCIs, func(d DatabaseCI) string { return d.Name }, func(d DatabaseCI) string { return d.SysID })
+	sortByName(data.DatabasePdbInstanceCIs, func(d DatabaseCI) string { return d.Name }, func(d DatabaseCI) string { return d.SysID })
+
+	// Nested collections: namespaces are sorted inside their cluster.
+	for i := range data.KubernetesClusterCIs {
+		sortByName(
+			data.KubernetesClusterCIs[i].KubernetesNamespaceCIs,
+			func(n KubernetesNamespaceCI) string { return n.Name },
+			func(n KubernetesNamespaceCI) string { return n.SysID },
+		)
+	}
+
+	// Reference lists are sets without an order of their own.
+	for i := range data.Groups {
+		sortStrings(data.Groups[i].Members)
+	}
+	for i := range data.AppServices {
+		sortStrings(data.AppServices[i].BusinessServiceNumbers)
+		sortStrings(data.AppServices[i].ServerCIs)
+		sortStrings(data.AppServices[i].KubernetesNamespaceCIs)
+		sortStrings(data.AppServices[i].CloudObjectStorageCI)
+		sortStrings(data.AppServices[i].StorageVolumeCIs)
+		sortStrings(data.AppServices[i].LbServiceCIs)
+	}
+	for i := range data.CmdbCIs {
+		sortStrings(data.CmdbCIs[i].AppServiceNumbers)
+	}
+	for i := range data.StorageServerCIs {
+		sortStrings(data.StorageServerCIs[i].AppServiceNumbers)
+	}
+	for i := range data.KubernetesClusterCIs {
+		for j := range data.KubernetesClusterCIs[i].KubernetesNamespaceCIs {
+			sortStrings(data.KubernetesClusterCIs[i].KubernetesNamespaceCIs[j].AppServiceNumbers)
+		}
+	}
+	for i := range data.StorageVolumeCIs {
+		sortStrings(data.StorageVolumeCIs[i].AppServiceNumbers)
+	}
+	for i := range data.StorageQTreeCIs {
+		sortStrings(data.StorageQTreeCIs[i].AppServiceNumbers)
+	}
+	for i := range data.StorageAccountCIs {
+		sortStrings(data.StorageAccountCIs[i].AppServiceNumbers)
+	}
+	for i := range data.StorageBucketCIs {
+		sortStrings(data.StorageBucketCIs[i].AppServiceNumbers)
+	}
+	for i := range data.LbServiceCI {
+		sortStrings(data.LbServiceCI[i].AppServiceNumbers)
+	}
+	for i := range data.PackageRepositoryCIs {
+		sortStrings(data.PackageRepositoryCIs[i].AppServiceNumbers)
+	}
+	for i := range data.DatabaseInstanceCIs {
+		sortStrings(data.DatabaseInstanceCIs[i].AppServiceNumbers)
+		sortStrings(data.DatabaseInstanceCIs[i].ServerSysID)
+	}
+	for i := range data.DatabasePdbInstanceCIs {
+		sortStrings(data.DatabasePdbInstanceCIs[i].AppServiceNumbers)
+		sortStrings(data.DatabasePdbInstanceCIs[i].DBInstanceSysID)
+		sortStrings(data.DatabasePdbInstanceCIs[i].ServerSysID)
+	}
 }

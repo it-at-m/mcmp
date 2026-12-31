@@ -24,6 +24,19 @@ export default {
       });
   },
 
+  // active configurations for the action form (never contains the secret)
+  getEnabledSnowConfigs(loading: Ref<boolean>): Promise<SnowConfig[]> {
+    loading.value = true;
+    return fetch(`${getApiBase()}${SNOW_BASE}/enabled`, getConfig())
+      .then((response) => {
+        defaultResponseHandler(response);
+        return response.json();
+      })
+      .finally(() => {
+        loading.value = false;
+      });
+  },
+
   createConfig(snowConfig: SnowConfig, loading: Ref<boolean>): Promise<void> {
     loading.value = true;
     return fetch(`${getApiBase()}${SNOW_BASE}`, postConfig(snowConfig))

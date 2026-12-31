@@ -8,6 +8,7 @@ import de.muenchen.mcmp.clients.awx.AwxOrgTeamService;
 import de.muenchen.mcmp.cloud.Cloud;
 import de.muenchen.mcmp.errorlog.ErrorLogService;
 import de.muenchen.mcmp.kubernetes.KubernetesNamespaceService;
+import de.muenchen.mcmp.kubernetes.KubernetesNamespaceRepository;
 import de.muenchen.mcmp.loadbalancer.LoadbalancerService;
 import de.muenchen.mcmp.loadbalancer.UnifiedLoadbalancer;
 import de.muenchen.mcmp.loadbalancer.UnifiedLoadbalancerPoolDTO;
@@ -94,6 +95,10 @@ class JobControllerValidRequestsTest {
     private RepositoryService repositoryService;
     @MockitoBean
     private KubernetesNamespaceService kubernetesNamespaceService;
+    @MockitoBean
+    private KubernetesNamespaceRepository kubernetesNamespaceRepository;
+    @MockitoBean
+    private JobRepository jobRepository;
     @MockitoBean
     private AwxOrgTeamService awxOrgTeamService;
     @MockitoBean
@@ -303,6 +308,31 @@ class JobControllerValidRequestsTest {
                 + "\"network_group_id\":3003,\"application_service_id\":2002,\"osVersion\":\"Windows Server 2022\"}");
     }
 
+    @Test
+    void windowsServer2022_rejectsMssql() throws Exception {
+        mockMvc.perform(post("/job/create/WINDOWS_SERVER_2022")
+                        .param("serverId", String.valueOf(SERVER_ID))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"fqdn\":" + VALID_FQDN + ",\"categoryType\":\"DB\","
+                                + "\"serverType\":{\"label\":\"MSSQL\",\"kenner\":\"ds\"},"
+                                + "\"ram\":2,\"cpu\":1,\"disks\":[{\"drive_number\":0,\"size\":100}],"
+                                + "\"network_group_id\":3003,\"application_service_id\":2002,"
+                                + "\"osVersion\":\"Windows Server 2022\",\"db_params\":{\"mssql\":{}}}"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void windowsServer2025_acceptsMssql() throws Exception {
+        allowRhelAppserviceAndNetwork();
+        perform("WINDOWS_SERVER_2025", "{\"fqdn\":" + VALID_FQDN + ",\"categoryType\":\"DB\","
+                + "\"serverType\":{\"label\":\"MSSQL\",\"kenner\":\"ds\"},"
+                + "\"ram\":2,\"cpu\":1,\"disks\":[{\"drive_number\":0,\"size\":100}],"
+                + "\"network_group_id\":3003,\"application_service_id\":2002,"
+                + "\"osVersion\":\"Windows Server 2025\","
+                + "\"non_postgres_reason\":\"MSSQL required for this application due to its specific compatibility requirements.\","
+                + "\"db_params\":{\"mssql\":{\"mssql_serversort\":\"SQL_Latin1_General_CP1_CI_AS\"}}}");
+    }
+
     // -----------------------------------------------------------------------------------------------------------------
     // Database and Ansible jobs
     // -----------------------------------------------------------------------------------------------------------------
@@ -452,12 +482,17 @@ class JobControllerValidRequestsTest {
     private static final long REPO_ID = 4004L;
 
     private void allowPaketshopRepository(final boolean canEdit) {
+        allowPaketshopRepository(canEdit, EnvironmentType.K);
+    }
+
+    private void allowPaketshopRepository(final boolean canEdit, final EnvironmentType environment) {
         final Repository repository = new Repository();
         repository.setId(REPO_ID);
         repository.setName("my-repo-test");
         repository.setLockStatus(RepositoryLockStatus.OPEN);
         final Appservice appservice = new Appservice();
         appservice.setId(APPSERVICE_ID);
+        appservice.setEnvironment(environment);
         repository.setAppservices(new LinkedHashSet<>(Set.of(appservice)));
         when(repositoryService.findByNameWithAppservices("my-repo-test")).thenReturn(Optional.of(repository));
         when(repositoryService.canUserEditRepository(REPO_ID)).thenReturn(canEdit);
@@ -485,6 +520,7 @@ class JobControllerValidRequestsTest {
     void paketshopRepoCreate_validPayload_succeeds() throws Exception {
         final Appservice appservice = new Appservice();
         appservice.setId(APPSERVICE_ID);
+        appservice.setEnvironment(EnvironmentType.C);
         when(appserviceService.getAppservice(APPSERVICE_ID)).thenReturn(appservice);
         when(appserviceService.canUserEditAppservice(APPSERVICE_ID)).thenReturn(true);
         perform("PAKETSHOP_REPO_CREATE", "{\"appserviceId\":2002,\"name\":\"my-repo-test\"}");
@@ -492,7 +528,7 @@ class JobControllerValidRequestsTest {
 
     @Test
     void paketshopRepoCopy_validPayload_succeeds() throws Exception {
-        allowPaketshopRepository(true);
+        allowPaketshopRepository(true, EnvironmentType.P);
         perform("PAKETSHOP_REPO_COPY", "{\"name\":\"my-copy-prod\",\"copy-from\":\"my-repo-test\"}");
     }
 

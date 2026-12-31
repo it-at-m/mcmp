@@ -206,7 +206,10 @@ public class ServerService {
         } else {
             activeGreenItJobs = jobRepository.findActiveGreenItJobsByServerId(serverId);
         }
-        return serverMapper.toFullDTOWithAppservices(server, appservices, activeGreenItJobs);
+        return serverMapper.toFullDTOWithAppservices(server, appservices, activeGreenItJobs)
+                .toBuilder()
+                .canManageSnapshots(Boolean.TRUE.equals(server.getCanEdit()) || canStorageManageSnapshots(serverId))
+                .build();
     }
 
     public boolean canUserEditServer(final Long serverId) {
@@ -218,6 +221,23 @@ public class ServerService {
                 userRoles.hasWindowsRole(),
                 userRoles.hasOracleRole(),
                 userRoles.hasNonOracleRole(),
+                false,
+                appConfigCacheService.isMaintenanceMode());
+    }
+
+    /** Additional permission for VM snapshots only; all existing server locks still apply. */
+    public boolean canStorageManageSnapshots(final Long serverId) {
+        final UserRoles userRoles = AuthUtils.getCurrentUserRoles();
+        return userRoles.hasStorageRole()
+                && canUserViewServer(serverId)
+                && repository.canUserEditServer(serverId,
+                userRoles.getUsername(),
+                userRoles.hasAdminRole(),
+                userRoles.hasLinuxRole(),
+                userRoles.hasWindowsRole(),
+                userRoles.hasOracleRole(),
+                userRoles.hasNonOracleRole(),
+                true,
                 appConfigCacheService.isMaintenanceMode());
     }
 

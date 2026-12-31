@@ -1,7 +1,5 @@
 package de.muenchen.mcmp.awxConfig;
 
-import de.muenchen.mcmp.infobloxConfig.InfobloxConfig;
-import de.muenchen.mcmp.infobloxConfig.InfobloxConfigDTO;
 import org.mapstruct.IterableMapping;
 import org.mapstruct.Mapper;
 import org.mapstruct.Mapping;

@@ -7,6 +7,7 @@ export interface Cloud extends BaseIntegrationConfig {
   cloudType: string;
   enabled: boolean;
   locked: boolean;
+  greenItEnabled: boolean;
   apiUsername: string;
   apiPassword?: string;
   configInfobloxId: number;

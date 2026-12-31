@@ -1,6 +1,7 @@
+import type JobAwxDetails from "@/types/JobAwxDetails";
+import type JobCiDetails from "@/types/JobCiDetails";
 import type JobIncidentSummary from "@/types/JobIncidentSummary";
 import type JobList from "@/types/JobList.ts";
-import type JobNodeHierarchy from "@/types/JobNodeHierarchy.ts";
 import type JobStatistics from "@/types/JobStatistics";
 import type { Page } from "@/types/Page";
 import type { Ref } from "vue";
@@ -15,6 +16,22 @@ import {
 import { getApiBase, JOB_BASE } from "@/constants";
 
 export default {
+  async startRepositoryDeleteJobs(
+    loading: Ref<boolean>,
+    names: string[]
+  ): Promise<void> {
+    loading.value = true;
+    try {
+      const response = await fetch(
+        `${getApiBase()}${JOB_BASE}/create/PAKETSHOP_REPO_DELETE`,
+        postConfig({ names })
+      );
+      await defaultResponseHandler(response, true, "Abbau beauftragt.");
+    } finally {
+      loading.value = false;
+    }
+  },
+
   startJob(
     loading: Ref<boolean>,
     actionIdentifier: string,
@@ -76,7 +93,8 @@ export default {
       searchText?: string | null;
       createdFrom?: string | null;
       createdTo?: string | null;
-    } = {}
+    } = {},
+    jobId: number | null = null
   ): Promise<Page<JobList>> {
     loading.value = true;
     const params = new URLSearchParams();
@@ -91,6 +109,7 @@ export default {
     if (filters.searchText) params.append("searchText", filters.searchText);
     if (filters.createdFrom) params.append("createdFrom", filters.createdFrom);
     if (filters.createdTo) params.append("createdTo", filters.createdTo);
+    if (jobId !== null) params.append("jobId", jobId.toString());
 
     return fetch(
       `${getApiBase()}${JOB_BASE}/appservice/${appServiceId}?${params.toString()}`,
@@ -272,12 +291,9 @@ export default {
     );
   },
 
-  getJobHierarchy(
-    loading: Ref<boolean>,
-    jobId: number
-  ): Promise<JobNodeHierarchy[]> {
-    return apiFetch<JobNodeHierarchy[]>(
-      `${getApiBase()}${JOB_BASE}/${jobId}/hierarchy`,
+  getAwxJobs(loading: Ref<boolean>, jobId: number): Promise<JobAwxDetails> {
+    return apiFetch<JobAwxDetails>(
+      `${getApiBase()}${JOB_BASE}/${jobId}/awx-jobs`,
       {},
       loading
     );
@@ -289,6 +305,14 @@ export default {
   ): Promise<JobIncidentSummary[]> {
     return apiFetch<JobIncidentSummary[]>(
       `${getApiBase()}${JOB_BASE}/${jobId}/incidents`,
+      {},
+      loading
+    );
+  },
+
+  getJobCis(loading: Ref<boolean>, jobId: number): Promise<JobCiDetails[]> {
+    return apiFetch<JobCiDetails[]>(
+      `${getApiBase()}${JOB_BASE}/${jobId}/cis`,
       {},
       loading
     );

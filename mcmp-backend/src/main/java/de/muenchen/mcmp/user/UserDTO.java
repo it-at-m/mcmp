@@ -10,5 +10,6 @@ public record UserDTO (
         boolean admin,
         String name,
         String email,
-        boolean darkMode
+        boolean darkMode,
+        String adminNotes
 ) {}

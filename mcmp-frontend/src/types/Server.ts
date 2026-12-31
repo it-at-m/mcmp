@@ -14,6 +14,8 @@ export interface ActiveGreenItJob {
 }
 
 export default class Server {
+  canManageSnapshots?: boolean;
+
   constructor(
     public id: number,
     public cloud: Cloud,

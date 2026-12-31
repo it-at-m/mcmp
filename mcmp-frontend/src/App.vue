@@ -248,6 +248,7 @@ import {
   mdiHelpCircleOutline,
   mdiHistory,
   mdiKubernetes,
+  mdiLeaf,
   mdiLockAlert,
   mdiMenu,
   mdiMenuOpen,
@@ -550,6 +551,12 @@ const buttonsCenter = computed(() => [
     text: "Repo",
     icon: mdiPackageVariant,
     path: "/repo",
+    isNew: false,
+  },
+  {
+    text: "Green-IT Vergleich",
+    icon: mdiLeaf,
+    path: "/green-it",
     isNew: false,
   },
 ]);

@@ -7,9 +7,8 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.Collection;
 import java.util.List;
-import java.util.Optional;
-import java.util.Set;
 
 public interface LbVirtualServerRepository extends JpaRepository<LbVirtualServer, Long> {
 
@@ -199,11 +198,27 @@ public interface LbVirtualServerRepository extends JpaRepository<LbVirtualServer
     Boolean canUserEditLoadbalancer(@Param("id") Long id, @Param("username") String username,
                                     @Param("isAdmin") boolean isAdmin, @Param("isLoadbalancer") boolean isLoadbalancer);
 
-    Optional<LbVirtualServer> findByName(String name);
+    /**
+     * Loads all AppService assignments of all virtual servers in a single query
+     * instead of one query per virtual server (N+1).
+     */
+    @Query(value = """
+        SELECT lbha.lb_virtual_server_id AS "virtualServerId", a.number AS "appserviceNumber"
+        FROM cmp.lb_virtual_server_has_appservices lbha
+        JOIN cmp.appservice a ON lbha.appservice_id = a.id
+    """, nativeQuery = true)
+    List<LbVirtualServerAppserviceNumberProjection> findAllAppserviceNumbersByVirtualServer();
 
-    @Query("SELECT lvs FROM LbVirtualServer lvs WHERE :name LIKE CONCAT(lvs.name, '%')")
-    List<LbVirtualServer> findByNameStartingWith(@Param("name") String name);
-
-    @Query(value = "SELECT a.number FROM cmp.lb_virtual_server_has_appservices lbha JOIN cmp.appservice a ON lbha.appservice_id = a.id WHERE lbha.lb_virtual_server_id = :vsId", nativeQuery = true)
-    Set<String> findAppserviceNumbersByVsId(@Param("vsId") Long vsId);
+    /**
+     * Same as {@link #findAllAppserviceNumbersByVirtualServer()}, but restricted to the
+     * given virtual server IDs (do not call with an empty collection!).
+     */
+    @Query(value = """
+        SELECT lbha.lb_virtual_server_id AS "virtualServerId", a.number AS "appserviceNumber"
+        FROM cmp.lb_virtual_server_has_appservices lbha
+        JOIN cmp.appservice a ON lbha.appservice_id = a.id
+        WHERE lbha.lb_virtual_server_id IN (:virtualServerIds)
+    """, nativeQuery = true)
+    List<LbVirtualServerAppserviceNumberProjection> findAppserviceNumbersByVirtualServerIds(
+            @Param("virtualServerIds") Collection<Long> virtualServerIds);
 }

@@ -30,8 +30,6 @@ public class JobDTO {
     public String actionErrorTitle;
     public String actionErrorDescription;
 
-    public Boolean quickdiscovery;
-    public Boolean serverInstallation;
     public Boolean changeRequired;
 
     public String changeType;
@@ -119,6 +117,10 @@ public class JobDTO {
     public String awxJobErrorMessage;
     public String awxTemplateLink;
     public String awxTemplateName;
+
+    public Integer awxMcmpLabelId;
+    public String awxMcmpLabelName;
+    public String awxMcmpLabelLink;
 
     public TaggingAction taggingAction;
 }

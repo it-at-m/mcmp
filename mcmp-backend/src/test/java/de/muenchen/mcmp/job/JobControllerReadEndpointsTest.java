@@ -7,6 +7,7 @@ import de.muenchen.mcmp.config.app.MaintenanceModeInterceptor;
 import de.muenchen.mcmp.configuration.nfcconverter.NfcRequestFilter;
 import de.muenchen.mcmp.errorlog.ErrorLogService;
 import de.muenchen.mcmp.kubernetes.KubernetesNamespaceService;
+import de.muenchen.mcmp.kubernetes.KubernetesNamespaceRepository;
 import de.muenchen.mcmp.loadbalancer.LoadbalancerService;
 import de.muenchen.mcmp.mountPoint.MountPointService;
 import de.muenchen.mcmp.network.NetworkService;
@@ -79,6 +80,10 @@ class JobControllerReadEndpointsTest {
     @MockitoBean
     private KubernetesNamespaceService kubernetesNamespaceService;
     @MockitoBean
+    private KubernetesNamespaceRepository kubernetesNamespaceRepository;
+    @MockitoBean
+    private JobRepository jobRepository;
+    @MockitoBean
     private AwxOrgTeamService awxOrgTeamService;
     @MockitoBean
     private ErrorLogService errorLogService;
@@ -86,13 +91,6 @@ class JobControllerReadEndpointsTest {
     // -----------------------------------------------------------------------------------------------------------------
     // Tests for @PreAuthorize access rules
     // -----------------------------------------------------------------------------------------------------------------
-
-    @Test
-    @WithMockUser(authorities = "ROLE_USER")
-    void hierarchy_plainUser_isAllowed_hasUserOrSpecialRole() throws Exception {
-        when(jobService.getJobHierarchy(1L)).thenReturn(List.of());
-        mockMvc.perform(get("/job/1/hierarchy")).andExpect(status().isOk());
-    }
 
     @Test
     void hierarchy_unauthenticated_isRejected() throws Exception {

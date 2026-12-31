@@ -1,3 +1,4 @@
+import type { AwxTemplateType } from "@/types/AwxTemplateType";
 import type { TaggingAction } from "@/types/TaggingAction";
 
 export default class JobList {
@@ -14,7 +15,7 @@ export default class JobList {
     public awxExtraVars: string,
     public awxStartDate: string, // ISO string for Instant
     public awxTemplateId: number,
-    public awxTemplateType: string,
+    public awxTemplateType: AwxTemplateType,
     public awxVariables: string,
     public changeError: string,
     public changeLink: string,
@@ -22,24 +23,21 @@ export default class JobList {
     public changeRequired: boolean,
     public changeStartDate: string, // ISO string for Instant
     public changeStatus: string,
+    public changeCloseStatus: string,
     public createdAt: string, // ISO string for Instant
     public description: string,
     public hostname: string,
     public id: number,
     public ip: string,
-    public quickdiscoveryCiName: string,
-    public quickdiscoveryCiSysid: string,
-    public quickdiscoveryError: string,
-    public quickdiscoveryErrorCounter: number,
     public quickdiscoveryStatus: string,
     public serverId: number,
     public serverName: string,
     public snowApiDescription: string,
     public status: string,
-    public taggingError: string,
     public taggingStatus: string,
     public title: string,
     public userName: string,
+    public userDepartment: string,
     public awxJobErrorMessage: string,
     public awxJobArtifacts: string,
     public awxJobOrg: string,
@@ -50,6 +48,9 @@ export default class JobList {
     public awxJobStatus: string,
     public awxJobDuration: number,
     public awxTemplateLink: string,
+    public awxMcmpLabelId: number,
+    public awxMcmpLabelName: string,
+    public awxMcmpLabelLink: string,
     public taggingAction: TaggingAction | null
   ) {}
 }

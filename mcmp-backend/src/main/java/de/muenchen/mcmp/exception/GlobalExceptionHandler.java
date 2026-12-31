@@ -3,6 +3,7 @@ package de.muenchen.mcmp.exception;
 import de.muenchen.mcmp.clients.greenit.GreenITResponseDTO;
 import de.muenchen.mcmp.errorlog.ErrorLogReference;
 import de.muenchen.mcmp.errorlog.ErrorLogService;
+import de.muenchen.mcmp.infoblox.InvalidInputException;
 import de.muenchen.mcmp.security.AuthUtils;
 import jakarta.persistence.EntityNotFoundException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -77,6 +78,13 @@ public class GlobalExceptionHandler {
     private static String withReference(final String message, final Long referenceId) {
         String reference = ErrorLogReference.format(referenceId);
         return reference != null ? message + " (Fehlercode: " + reference + ")" : message;
+    }
+
+    @ExceptionHandler(InvalidInputException.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public String handleInfobloxInvalidInputException(final InvalidInputException ex) {
+        log.warn("Infoblox input validation failed: {}", ex.getMessage());
+        return ex.getMessage();
     }
 
     @ExceptionHandler(BusinessValidationException.class)

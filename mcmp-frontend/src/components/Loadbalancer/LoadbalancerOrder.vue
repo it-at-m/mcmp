@@ -6,6 +6,7 @@
     max-width="1200"
     submit-activated
     show-change-warning
+    :change-warning-additional-hint="delayedImportWarning"
     :check-for-enabled-actions="['LOADBALANCER_F5']"
     @dialog-cancel="close"
   >
@@ -119,6 +120,7 @@ import LoadbalancerOrderListener from "@/components/Loadbalancer/LoadbalancerOrd
 import LoadbalancerOrderServerPools from "@/components/Loadbalancer/LoadbalancerOrderServerPools.vue";
 import LoadbalancerOrderSummary from "@/components/Loadbalancer/LoadbalancerOrderSummary.vue";
 import LoadbalancerOrder from "@/types/LoadbalancerOrder.ts";
+import { delayedImportWarning } from "@/util/delayedImportWarning";
 
 const props = defineProps<{
   appservice?: Appservice | null;

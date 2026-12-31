@@ -49,13 +49,29 @@
         />
       </v-radio-group>
 
-      <strong>Voraussichtlicher Servername</strong>
-      <br />
-      <v-progress-circular
-        v-if="loading"
-        indeterminate
-      />
-      <span>{{ instlServerDetails.expectedServerName }}</span>
+      <common-alert
+        :type="serverNameError || serverNameConflict ? 'error' : 'info'"
+      >
+        Voraussichtlicher Servername:
+        <v-progress-circular
+          v-if="loading"
+          indeterminate
+          size="16"
+        />
+        <strong v-else>
+          {{
+            serverNameConflict
+              ? conflictingServerName
+              : instlServerDetails.expectedServerName
+          }}
+        </strong>
+        <div
+          v-if="serverNameError"
+          class="mt-1"
+        >
+          {{ serverNameError }}
+        </div>
+      </common-alert>
     </v-form>
   </div>
 </template>
@@ -66,6 +82,7 @@ import type { ServerCategoryType } from "@/types/ServerTypes.ts";
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 
 import infobloxFQDNService from "@/api/infobloxFQDNService.ts";
+import CommonAlert from "@/components/common/CommonAlert.vue";
 import { useRules } from "@/composables/rules";
 import installServerDetails, {
   categoryType,
@@ -86,6 +103,9 @@ const domains = computed(() =>
 );
 const form = ref<HTMLFormElement>();
 const loading = ref(false);
+const serverNameConflict = ref(false);
+const conflictingServerName = ref("");
+const serverNameError = ref("");
 const debounceTimer = ref<number | null>(null);
 const DEBOUNCE_MS = 500;
 
@@ -135,6 +155,10 @@ function debouncedGenerateServerName() {
 }
 
 function generateServerName() {
+  serverNameConflict.value = false;
+  conflictingServerName.value = "";
+  serverNameError.value = "";
+  instlServerDetails.value.expectedServerName = "";
   nextTick(() => {
     form.value?.validate().then((validation: { valid: boolean }) => {
       if (validation.valid) {
@@ -192,10 +216,29 @@ function generateServerName() {
           )
           .then((responseFQDN) => {
             instlServerDetails.value.expectedServerName = responseFQDN;
+          })
+          .catch((error: unknown) => {
+            const message = error instanceof Error ? error.message : "";
+            const conflict = getReservedServerName(message);
+            if (conflict) {
+              conflictingServerName.value = conflict;
+              serverNameConflict.value = true;
+              serverNameError.value = message;
+            } else {
+              serverNameError.value =
+                message || "Fehler bei der Servernamen-Abfrage.";
+            }
           });
       }
     });
   });
+}
+
+function getReservedServerName(message: string): string | null {
+  if (!/bereits durch einen aktiven Auftrag reserviert/i.test(message)) {
+    return null;
+  }
+  return message.match(/'([^']+)'/)?.[1] ?? null;
 }
 
 // Handler für die Cluster-Checkbox

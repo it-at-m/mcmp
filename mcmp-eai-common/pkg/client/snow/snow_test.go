@@ -13,6 +13,11 @@ import (
 	"github.com/it-at-m/mcmp/mcmp-eai-common/pkg/logging"
 )
 
+// errTestHTTPClient ist der zugrunde liegende Transportfehler aller
+// "http client error"-Testfälle. Als Sentinel auf Paketebene erlaubt er,
+// die Fehlerkette mit errors.Is zu prüfen, statt Fehlertexte zu vergleichen.
+var errTestHTTPClient = errors.New("http client error")
+
 // MockHttpClient provides a mock implementation of HTTP client for testing purposes.
 // This mock allows unit tests to simulate various HTTP response scenarios without
 // making actual network requests to external services.
@@ -26,6 +31,19 @@ type MockHttpClient struct {
 	// to test different scenarios such as successful responses, network errors,
 	// invalid JSON, or various HTTP status codes.
 	DoFunc func(req *http.Request) (*http.Response, error)
+}
+
+// wantNetworkError describes the expected properties of a *NetworkError.
+type wantNetworkError struct {
+	Method      string // expected HTTP method
+	URLContains string // substring the request URL must contain
+	ErrIs       error  // sentinel the wrapped transport error must match
+}
+
+// wantAPIError describes the expected properties of an *APIError.
+type wantAPIError struct {
+	StatusCode int    // expected HTTP status code
+	Message    string // expected ServiceNow message (empty = don't check)
 }
 
 // Do executes the configured DoFunc to simulate an HTTP request.
@@ -57,11 +75,13 @@ func (m *MockHttpClient) Do(req *http.Request) (*http.Response, error) {
 func TestGetAppServices(t *testing.T) {
 	// Define comprehensive test cases covering success and failure scenarios
 	tests := []struct {
-		name           string         // Descriptive name for the test case
-		httpResponse   *http.Response // Mock HTTP response to return
-		httpError      error          // Mock HTTP error to return
-		expectedResult []AppService   // Expected parsed application services
-		expectedError  error          // Expected error condition
+		name           string            // Descriptive name for the test case
+		httpResponse   *http.Response    // Mock HTTP response to return
+		httpError      error             // Mock HTTP error to return
+		expectedResult []AppService      // Expected parsed application services
+		expectedError  error             // Expected error condition
+		wantNetwork    *wantNetworkError // Expected *NetworkError in the error chain
+		wantAPI        *wantAPIError     // Expected *APIError in the error chain
 	}{
 		{
 			// Test case: Valid response with complete application service data
@@ -172,6 +192,7 @@ func TestGetAppServices(t *testing.T) {
 			},
 			expectedResult: nil,
 			expectedError:  errors.New("HTTP status code: 500"),
+			wantAPI:        &wantAPIError{StatusCode: http.StatusInternalServerError},
 		},
 		{
 			// Test case: HTTP client network error handling
@@ -179,9 +200,14 @@ func TestGetAppServices(t *testing.T) {
 			// ensuring graceful handling of connection failures
 			name:           "http client error",
 			httpResponse:   nil,
-			httpError:      errors.New("http client error"),
+			httpError:      errTestHTTPClient,
 			expectedResult: nil,
-			expectedError:  errors.New("got error http client error"),
+			expectedError:  errTestHTTPClient,
+			wantNetwork: &wantNetworkError{
+				Method:      http.MethodGet,
+				URLContains: "http://example.com/appservices",
+				ErrIs:       errTestHTTPClient,
+			},
 		},
 		{
 			// Test case: Empty result set handling
@@ -220,11 +246,9 @@ func TestGetAppServices(t *testing.T) {
 			// Execute the method under test
 			result, err := client.GetAppServices()
 
-			// Validate error handling behavior
-			// Check for both presence/absence of errors and error message accuracy
-			if (err != nil && tt.expectedError == nil) || (err == nil && tt.expectedError != nil) || (err != nil && err.Error() != tt.expectedError.Error()) {
-				t.Errorf("expected error '%v', got '%v'", tt.expectedError, err)
-			}
+			// Validate error handling behavior: message baseline plus strict
+			// checks on the typed error chain (*NetworkError / *APIError)
+			assertClientError(t, tt.expectedError, tt.wantNetwork, tt.wantAPI, err)
 
 			// Validate result length to ensure correct parsing
 			if len(result) != len(tt.expectedResult) {
@@ -258,12 +282,14 @@ func TestGetAppServices(t *testing.T) {
 func TestGetCIsForTag(t *testing.T) {
 	// Define comprehensive test cases for tag-based CI retrieval
 	tests := []struct {
-		name           string         // Descriptive name for the test case
-		tag            string         // Input tag parameter for the method
-		httpResponse   *http.Response // Mock HTTP response to return
-		httpError      error          // Mock HTTP error to return
-		expectedResult []TagEntry     // Expected parsed tag entries
-		expectedError  error          // Expected error condition
+		name           string            // Descriptive name for the test case
+		tag            string            // Input tag parameter for the method
+		httpResponse   *http.Response    // Mock HTTP response to return
+		httpError      error             // Mock HTTP error to return
+		expectedResult []TagEntry        // Expected parsed tag entries
+		expectedError  error             // Expected error condition
+		wantNetwork    *wantNetworkError // Expected *NetworkError in the error chain
+		wantAPI        *wantAPIError     // Expected *APIError in the error chain
 	}{
 		{
 			// Test case: Valid response with tag entry data
@@ -328,15 +354,21 @@ func TestGetCIsForTag(t *testing.T) {
 			},
 			expectedResult: nil,
 			expectedError:  errors.New("HTTP status code: 500"),
+			wantAPI:        &wantAPIError{StatusCode: http.StatusInternalServerError},
 		},
 		{
 			// Test case: HTTP client network error handling
 			name:           "http client error",
 			tag:            "tag4",
 			httpResponse:   nil,
-			httpError:      errors.New("http client error"),
+			httpError:      errTestHTTPClient,
 			expectedResult: nil,
-			expectedError:  errors.New("got error http client error"),
+			expectedError:  errTestHTTPClient,
+			wantNetwork: &wantNetworkError{
+				Method:      http.MethodGet,
+				URLContains: "http://example.com/tag/tag4",
+				ErrIs:       errTestHTTPClient,
+			},
 		},
 		{
 			// Test case: Empty result set handling
@@ -373,9 +405,7 @@ func TestGetCIsForTag(t *testing.T) {
 			result, err := client.GetCIsForTag(tt.tag)
 
 			// Validate error handling behavior
-			if (err != nil && tt.expectedError == nil) || (err == nil && tt.expectedError != nil) || (err != nil && err.Error() != tt.expectedError.Error()) {
-				t.Errorf("expected error '%v', got '%v'", tt.expectedError, err)
-			}
+			assertClientError(t, tt.expectedError, tt.wantNetwork, tt.wantAPI, err)
 
 			// Validate result structure and content
 			if len(result) != len(tt.expectedResult) {
@@ -408,12 +438,14 @@ func TestGetCIsForTag(t *testing.T) {
 func TestGetCmdbCI(t *testing.T) {
 	// Define comprehensive test cases for CMDB CI retrieval operations
 	tests := []struct {
-		name           string         // Descriptive name for the test case
-		sysID          string         // Input system ID parameter
-		httpResponse   *http.Response // Mock HTTP response to return
-		httpError      error          // Mock HTTP error to return
-		expectedResult CmdbCi         // Expected parsed CMDB CI data
-		expectedError  error          // Expected error condition
+		name           string            // Descriptive name for the test case
+		sysID          string            // Input system ID parameter
+		httpResponse   *http.Response    // Mock HTTP response to return
+		httpError      error             // Mock HTTP error to return
+		expectedResult CmdbCi            // Expected parsed CMDB CI data
+		expectedError  error             // Expected error condition
+		wantNetwork    *wantNetworkError // Expected *NetworkError in the error chain
+		wantAPI        *wantAPIError     // Expected *APIError in the error chain
 	}{
 		{
 			// Test case: Valid response with complete CMDB CI data
@@ -623,15 +655,21 @@ func TestGetCmdbCI(t *testing.T) {
 			},
 			expectedResult: CmdbCi{},
 			expectedError:  errors.New("HTTP status code: 500"),
+			wantAPI:        &wantAPIError{StatusCode: http.StatusInternalServerError},
 		},
 		{
 			// Test case: HTTP client network error handling
 			name:           "http client error",
 			sysID:          "00000000000000000000000000000013",
 			httpResponse:   nil,
-			httpError:      errors.New("http client error"),
+			httpError:      errTestHTTPClient,
 			expectedResult: CmdbCi{},
-			expectedError:  errors.New("got error http client error"),
+			expectedError:  errTestHTTPClient,
+			wantNetwork: &wantNetworkError{
+				Method:      http.MethodGet,
+				URLContains: "http://example.com/cmdbci/00000000000000000000000000000013",
+				ErrIs:       errTestHTTPClient,
+			},
 		},
 		{
 			// Test case: Empty response handling
@@ -678,9 +716,7 @@ func TestGetCmdbCI(t *testing.T) {
 			result, err := client.GetCmdbCI(tt.sysID)
 
 			// Validate error handling behavior
-			if (err != nil && tt.expectedError == nil) || (err == nil && tt.expectedError != nil) || (err != nil && err.Error() != tt.expectedError.Error()) {
-				t.Errorf("expected error '%v', got '%v'", tt.expectedError, err)
-			}
+			assertClientError(t, tt.expectedError, tt.wantNetwork, tt.wantAPI, err)
 
 			// Validate the complete result structure
 			if result != tt.expectedResult {
@@ -706,12 +742,14 @@ func TestGetCmdbCI(t *testing.T) {
 func TestGetFoundationData(t *testing.T) {
 	// Define comprehensive test cases for foundation data retrieval
 	tests := []struct {
-		name           string         // Descriptive name for the test case
-		sysId          string         // Input system ID parameter
-		httpResponse   *http.Response // Mock HTTP response to return
-		httpError      error          // Mock HTTP error to return
-		expectedResult FoundationData // Expected parsed foundation data
-		expectedError  error          // Expected error condition
+		name           string            // Descriptive name for the test case
+		sysId          string            // Input system ID parameter
+		httpResponse   *http.Response    // Mock HTTP response to return
+		httpError      error             // Mock HTTP error to return
+		expectedResult FoundationData    // Expected parsed foundation data
+		expectedError  error             // Expected error condition
+		wantNetwork    *wantNetworkError // Expected *NetworkError in the error chain
+		wantAPI        *wantAPIError     // Expected *APIError in the error chain
 	}{
 		{
 			// Test case: Valid response with complete foundation data
@@ -821,15 +859,21 @@ func TestGetFoundationData(t *testing.T) {
 			},
 			expectedResult: FoundationData{},
 			expectedError:  errors.New("HTTP status code: 500"),
+			wantAPI:        &wantAPIError{StatusCode: http.StatusInternalServerError},
 		},
 		{
 			// Test case: HTTP client network error handling
 			name:           "http client error",
 			sysId:          "00000000000000000000000000000022",
 			httpResponse:   nil,
-			httpError:      errors.New("http client error"),
+			httpError:      errTestHTTPClient,
 			expectedResult: FoundationData{},
-			expectedError:  errors.New("got error http client error"),
+			expectedError:  errTestHTTPClient,
+			wantNetwork: &wantNetworkError{
+				Method:      http.MethodGet,
+				URLContains: "http://example.com/foundationdata/00000000000000000000000000000022",
+				ErrIs:       errTestHTTPClient,
+			},
 		},
 		{
 			// Test case: Empty response handling
@@ -866,7 +910,7 @@ func TestGetFoundationData(t *testing.T) {
 			// Create ServiceNow client with mock HTTP client
 			client := &Client{
 				httpClient:  mockHttpClient,
-				urlCmdbCi:   "http://example.com/foundationdata/",
+				urlGroup:    "http://example.com/foundationdata/",
 				DebugLogger: logging.NewDebugLogger(nil),
 				debug:       false,
 			}
@@ -875,9 +919,7 @@ func TestGetFoundationData(t *testing.T) {
 			result, err := client.GetFoundationData(tt.sysId)
 
 			// Validate error handling behavior
-			if (err != nil && tt.expectedError == nil) || (err == nil && tt.expectedError != nil) || (err != nil && err.Error() != tt.expectedError.Error()) {
-				t.Errorf("expected error '%v', got '%v'", tt.expectedError, err)
-			}
+			assertClientError(t, tt.expectedError, tt.wantNetwork, tt.wantAPI, err)
 
 			// Validate basic result structure fields
 			if result.Name != tt.expectedResult.Name {
@@ -1231,21 +1273,17 @@ func TestIdentifyReconcilePackageRepository(t *testing.T) {
 				DebugLogger:          logging.NewDebugLogger(nil),
 			}
 
-			res, err := client.IdentifyReconcilePackageRepository(context.Background(), tt.repositoryName)
+			ci, err := client.IdentifyReconcilePackageRepository(context.Background(), tt.repositoryName)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
 
-			// 3. Response-Verarbeitung prüfen
-			if res.Result.HasError {
-				t.Errorf("response reported error, but none expected")
+			// 3. Verify response processing
+			if ci.Operation != tt.expectedOp {
+				t.Errorf("expected operation %s, got %s", tt.expectedOp, ci.Operation)
 			}
-			item := res.Result.Items[0]
-			if item.Operation != tt.expectedOp {
-				t.Errorf("expected operation %s, got %s", tt.expectedOp, item.Operation)
-			}
-			if item.SysId != tt.expectedSysId {
-				t.Errorf("expected sysId %s, got %s", tt.expectedSysId, item.SysId)
+			if ci.SysId != tt.expectedSysId {
+				t.Errorf("expected sysId %s, got %s", tt.expectedSysId, ci.SysId)
 			}
 		})
 	}
@@ -1323,6 +1361,327 @@ func TestGetConfigurationItemsWithAppServices_CloudObjectStorage(t *testing.T) {
 	}
 }
 
+// TestQuickDiscovery validates the QuickDiscovery method functionality for triggering discovery operations.
+// This test ensures proper handling of quick discovery requests and validates response scenarios.
+//
+// Test scenarios covered:
+// - Valid request with IP address returning status 200
+// - Invalid request with domain name returning status 400
+func TestQuickDiscovery(t *testing.T) {
+	// Define test cases for quick discovery operations
+	tests := []struct {
+		name          string                // Descriptive name for the test case
+		request       QuickDiscoveryRequest // Input quick discovery request
+		httpResponse  *http.Response        // Mock HTTP response to return
+		httpError     error                 // Mock HTTP error to return
+		expectedError error                 // Expected error condition
+		wantNetwork   *wantNetworkError     // Expected *NetworkError in the error chain
+		wantAPI       *wantAPIError         // Expected *APIError in the error chain
+	}{
+		{
+			// Test case 1: Valid request with IP address returning status 200
+			name: "valid request with IP address - status 200",
+			request: QuickDiscoveryRequest{
+				CallbackURL: "https://localhost/callback/quickdiscovery/55",
+				DiscoveryIP: "192.168.192.5",
+			},
+			httpResponse: &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(strings.NewReader(`{"status": "success"}`)),
+			},
+			httpError:     nil,
+			expectedError: nil,
+		},
+		{
+			// Test case 2: Invalid request with domain name returning status 400
+			name: "invalid request with domain name - status 400",
+			request: QuickDiscoveryRequest{
+				CallbackURL: "https://localhost/callback/quickdiscovery/56",
+				DiscoveryIP: "www.example.org",
+			},
+			httpResponse: &http.Response{
+				StatusCode: http.StatusBadRequest,
+				Body:       io.NopCloser(strings.NewReader(`{"error": "invalid IP address"}`)),
+			},
+			httpError:     nil,
+			expectedError: errors.New("failed to post quick discovery request: invalid IP address"),
+			wantAPI: &wantAPIError{
+				StatusCode: http.StatusBadRequest,
+				Message:    "invalid IP address",
+			},
+		},
+		{
+			// Test case 3: Transport error while posting the request
+			name: "http client error",
+			request: QuickDiscoveryRequest{
+				CallbackURL: "https://localhost/callback/quickdiscovery/57",
+				DiscoveryIP: "192.168.192.6",
+			},
+			httpResponse:  nil,
+			httpError:     errTestHTTPClient,
+			expectedError: errTestHTTPClient,
+			wantNetwork: &wantNetworkError{
+				Method:      http.MethodPost,
+				URLContains: "https://localhost/cmdb/quickdiscovery",
+				ErrIs:       errTestHTTPClient,
+			},
+		},
+	}
+
+	// Execute each test case with proper isolation
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mockHttpClient := &MockHttpClient{
+				DoFunc: func(req *http.Request) (*http.Response, error) {
+					// Validate request body
+					if req.Body != nil {
+						bodyBytes, err := io.ReadAll(req.Body)
+						if err != nil {
+							t.Errorf("failed to read request body: %v", err)
+						}
+
+						// Parse the request body
+						var quickDiscoveryRequest QuickDiscoveryRequest
+						err = json.Unmarshal(bodyBytes, &quickDiscoveryRequest)
+						if err != nil {
+							t.Errorf("failed to unmarshal request body: %v", err)
+						}
+
+						// Validate the request body fields
+						if quickDiscoveryRequest.CallbackURL != tt.request.CallbackURL {
+							t.Errorf("expected callbackUrl '%s', got '%s'", tt.request.CallbackURL, quickDiscoveryRequest.CallbackURL)
+						}
+						if quickDiscoveryRequest.DiscoveryIP != tt.request.DiscoveryIP {
+							t.Errorf("expected discovery_ip '%s', got '%s'", tt.request.DiscoveryIP, quickDiscoveryRequest.DiscoveryIP)
+						}
+					}
+					return tt.httpResponse, tt.httpError
+				},
+			}
+			/*
+				// Create mock HTTP client for this specific test case
+				mockHttpClient := &MockHttpClient{
+					DoFunc: func(req *http.Request) (*http.Response, error) {
+						return tt.httpResponse, tt.httpError
+					},
+				}*/
+
+			// Create ServiceNow client with mock HTTP client
+			client := &Client{
+				httpClient:        mockHttpClient,
+				urlQuickDiscovery: "https://localhost/cmdb/quickdiscovery",
+				DebugLogger:       logging.NewDebugLogger(nil),
+				debug:             false,
+			}
+
+			// Execute the method under test with the specified request
+			err := client.QuickDiscovery(tt.request)
+
+			// Validate error handling behavior
+			assertClientError(t, tt.expectedError, tt.wantNetwork, tt.wantAPI, err)
+		})
+	}
+}
+
+// TestPostTag validates the PostTag method functionality for tagging configuration items.
+// This test ensures proper handling of tag creation requests and validates response scenarios.
+//
+// Test scenarios covered:
+// - Valid request returning status 200 with successful tag creation
+// - Invalid request returning status 400 when tag already exists
+// - Request body validation to ensure correct payload is sent
+func TestPostTag(t *testing.T) {
+	// Define test cases for tag posting operations
+	tests := []struct {
+		name          string         // Descriptive name for the test case
+		tag           string         // Input tag parameter
+		ciSysId       string         // Configuration Item System ID
+		httpResponse  *http.Response // Mock HTTP response to return
+		httpError     error          // Mock HTTP error to return
+		expectedError error          // Expected error condition
+	}{
+		{
+			// Test case 1: Valid request returning status 200
+			name:    "successful tag creation - status 200",
+			tag:     "SNSVC0000002",
+			ciSysId: "cd13985e9e44f214fa84ebc2dd623611",
+			httpResponse: &http.Response{
+				StatusCode: http.StatusOK,
+				Body: io.NopCloser(strings.NewReader(`{
+					"sys_id":"398770e5c3b87610d05cf6fe05013113",
+					"key":"serviceid",
+					"value":"SNSVC0000002",
+					"ci":"cd13985e9e44f214fa84ebc2dd623611"
+				}`)),
+			},
+			httpError:     nil,
+			expectedError: nil,
+		},
+		{
+			// Test case 2: Invalid request returning status 400 - tag already exists
+			name:    "tag already exists - status 400",
+			tag:     "SNSVC0000003",
+			ciSysId: "2932d3a0ab2cf6102913e8f5bc4f0f91",
+			httpResponse: &http.Response{
+				StatusCode: http.StatusBadRequest,
+				Body: io.NopCloser(strings.NewReader(`{
+					"message":"There is already a Key Value record with the specified properties (Record: 133af8a5c33cb61046f91d73e40131de)!"
+				}`)),
+			},
+			httpError:     nil,
+			expectedError: nil,
+		},
+	}
+
+	// Execute each test case with proper isolation
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Create mock HTTP client for this specific test case with request body validation
+			mockHttpClient := &MockHttpClient{
+				DoFunc: func(req *http.Request) (*http.Response, error) {
+					// Validate request body
+					if req.Body != nil {
+						bodyBytes, err := io.ReadAll(req.Body)
+						if err != nil {
+							t.Errorf("failed to read request body: %v", err)
+						}
+
+						// Parse the request body
+						var tagRequest TagPostRequest
+						err = json.Unmarshal(bodyBytes, &tagRequest)
+						if err != nil {
+							t.Errorf("failed to unmarshal request body: %v", err)
+						}
+
+						// Validate the request body fields
+						if tagRequest.Key != "serviceid" {
+							t.Errorf("expected key 'serviceid', got '%s'", tagRequest.Key)
+						}
+						if tagRequest.CI != tt.ciSysId {
+							t.Errorf("expected ci '%s', got '%s'", tt.ciSysId, tagRequest.CI)
+						}
+					}
+
+					return tt.httpResponse, tt.httpError
+				},
+			}
+
+			// Create ServiceNow client with mock HTTP client
+			client := &Client{
+				httpClient:  mockHttpClient,
+				urlTag:      "https://localhost/tag/",
+				DebugLogger: logging.NewDebugLogger(nil),
+				debug:       false,
+			}
+
+			// Execute the method under test with the specified parameters
+			err := client.PostTag(tt.tag, tt.ciSysId)
+
+			// Validate error handling behavior: PostTag swallows the
+			// "already exists" API error, so no typed error is expected.
+			assertClientError(t, tt.expectedError, nil, nil, err)
+		})
+	}
+}
+
+func TestCreateIncident(t *testing.T) {
+	tests := []struct {
+		name           string            // Descriptive name for the test case
+		request        IncidentRequest   // Input incident request
+		httpResponse   *http.Response    // Mock HTTP response to return
+		httpError      error             // Mock HTTP error to return
+		expectedResult IncidentResponse  // Expected parsed incident response
+		expectedError  error             // Expected error condition
+		wantNetwork    *wantNetworkError // Expected *NetworkError in the error chain
+		wantAPI        *wantAPIError     // Expected *APIError in the error chain
+	}{
+		{
+			name: "successful incident creation",
+			request: IncidentRequest{
+				CallbackUrl: "https://example.com/callback",
+				Incident: IncidentObject{
+					ShortDescription: "Test Incident",
+					Description:      "Test Description",
+					CallerID:         "caller123",
+				},
+			},
+			httpResponse: &http.Response{
+				StatusCode: http.StatusCreated,
+				Body: io.NopCloser(strings.NewReader(`{
+					"sys_id": "sys123",
+					"number": "INC001",
+					"short_description": "Test Incident",
+					"description": "Test Description",
+					"state": "In Progress"
+				}`)),
+			},
+			expectedResult: IncidentResponse{
+				SysID:            "sys123",
+				Number:           "INC001",
+				ShortDescription: "Test Incident",
+				Description:      "Test Description",
+				State:            "In Progress",
+			},
+			expectedError: nil,
+		},
+		{
+			name: "missing required fields",
+			request: IncidentRequest{
+				CallbackUrl: "",
+				Incident:    IncidentObject{},
+			},
+			httpResponse:   nil,
+			expectedResult: IncidentResponse{},
+			expectedError:  errors.New("callback URL is required"),
+		},
+		{
+			name: "api error response",
+			request: IncidentRequest{
+				CallbackUrl: "https://example.com/callback",
+				Incident: IncidentObject{
+					ShortDescription: "Test",
+					Description:      "Test",
+					CallerID:         "caller",
+				},
+			},
+			httpResponse: &http.Response{
+				StatusCode: http.StatusBadRequest,
+				Body:       io.NopCloser(strings.NewReader(`{"error": "invalid user"}`)),
+			},
+			expectedResult: IncidentResponse{},
+			expectedError:  errors.New("failed to create incident: invalid user"),
+			wantAPI: &wantAPIError{
+				StatusCode: http.StatusBadRequest,
+				Message:    "invalid user",
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mockHttpClient := &MockHttpClient{
+				DoFunc: func(req *http.Request) (*http.Response, error) {
+					return tt.httpResponse, tt.httpError
+				},
+			}
+
+			client := &Client{
+				httpClient:  mockHttpClient,
+				urlIncident: "http://example.com/incident",
+				DebugLogger: logging.NewDebugLogger(nil),
+			}
+
+			result, err := client.CreateIncident(tt.request)
+
+			assertClientError(t, tt.expectedError, tt.wantNetwork, tt.wantAPI, err)
+
+			if result != tt.expectedResult {
+				t.Errorf("expected result %+v, got %+v", tt.expectedResult, result)
+			}
+		})
+	}
+}
+
 // compareUsers is a helper function that performs deep comparison of User structures.
 // This function compares all fields of two User instances to determine equality.
 // It's used by test cases to validate that user data was parsed correctly from JSON responses.
@@ -1352,4 +1711,673 @@ func compareUsers(a, b User) bool {
 		a.UserID == b.UserID &&
 		a.LockedOut == b.LockedOut &&
 		a.Active == b.Active
+}
+
+// assertClientError validates the error returned by a ServiceNow client method.
+// It combines three checks:
+//  1. the expected error text (substring, so URL-heavy messages stay maintainable)
+//  2. optional: the error chain contains a *NetworkError with the given properties
+//  3. optional: the error chain contains an *APIError with the given properties
+//
+// If neither a *NetworkError nor an *APIError is expected, the test also fails
+// when a typed client error is returned - validation errors must stay plain errors.
+func assertClientError(t *testing.T, expected error, wantNet *wantNetworkError, wantAPI *wantAPIError, actual error) {
+	t.Helper()
+
+	assertExpectedError(t, expected, actual)
+
+	var netErr *NetworkError
+	hasNet := errors.As(actual, &netErr)
+	var apiErr *APIError
+	hasAPI := errors.As(actual, &apiErr)
+
+	switch {
+	case wantNet != nil:
+		if !hasNet {
+			t.Fatalf("expected error chain to contain *NetworkError, got %T: %v", actual, actual)
+		}
+		if wantNet.Method != "" && netErr.Method != wantNet.Method {
+			t.Errorf("expected NetworkError.Method %q, got %q", wantNet.Method, netErr.Method)
+		}
+		if wantNet.URLContains != "" && !strings.Contains(netErr.URL, wantNet.URLContains) {
+			t.Errorf("expected NetworkError.URL to contain %q, got %q", wantNet.URLContains, netErr.URL)
+		}
+		if wantNet.ErrIs != nil && !errors.Is(netErr.Err, wantNet.ErrIs) {
+			t.Errorf("expected NetworkError.Err to be %v, got %v", wantNet.ErrIs, netErr.Err)
+		}
+		if hasAPI {
+			t.Errorf("error must not contain an *APIError as well, got %v", apiErr)
+		}
+
+	case wantAPI != nil:
+		if !hasAPI {
+			t.Fatalf("expected error chain to contain *APIError, got %T: %v", actual, actual)
+		}
+		if apiErr.StatusCode != wantAPI.StatusCode {
+			t.Errorf("expected APIError.StatusCode %d, got %d", wantAPI.StatusCode, apiErr.StatusCode)
+		}
+		if wantAPI.Message != "" && apiErr.Message != wantAPI.Message {
+			t.Errorf("expected APIError.Message %q, got %q", wantAPI.Message, apiErr.Message)
+		}
+		if hasNet {
+			t.Errorf("error must not contain a *NetworkError as well, got %v", netErr)
+		}
+
+	default:
+		if hasNet || hasAPI {
+			t.Errorf("expected a plain error, got typed error %T: %v", actual, actual)
+		}
+	}
+}
+
+// assertExpectedError verifies that actual matches expected: both nil, or actual contains expected's message.
+// It reports a test failure otherwise via t.Errorf and marks itself as a test helper.
+func assertExpectedError(t *testing.T, expected, actual error) {
+	t.Helper()
+
+	if expected == nil {
+		if actual != nil {
+			t.Errorf("expected no error, got '%v'", actual)
+		}
+		return
+	}
+	if actual == nil {
+		t.Errorf("expected error '%v', got nil", expected)
+		return
+	}
+	if !strings.Contains(actual.Error(), expected.Error()) {
+		t.Errorf("expected error containing '%v', got '%v'", expected, actual)
+	}
+}
+
+// checkSourceInfo validates the sys_object_source_info block of an Identify and
+// Reconcile payload. It is shared by the load balancer and namespace tests.
+func checkSourceInfo(t *testing.T, info *SysObjectSourceInfo) {
+	t.Helper()
+	if info == nil {
+		t.Fatal("sys_object_source_info is missing in request")
+	}
+	if info.SourceName != "MCMP" {
+		t.Errorf("wrong source_name: expected MCMP, got %q", info.SourceName)
+	}
+	if _, err := time.Parse("2006-01-02 15:04:05", info.SourceRecencyTimestamp); err != nil {
+		t.Errorf("wrong timestamp format: %s", info.SourceRecencyTimestamp)
+	}
+}
+
+func TestIdentifyReconcileLoadBalancer(t *testing.T) {
+	tests := []struct {
+		name            string
+		serviceName     string
+		serviceHostname string
+		serviceIP       string
+		servicePort     int
+		serialNumber    string
+		lbName          string
+		httpResponse    string
+		expectedOp      string
+		expectedSysID   string
+		expectedError   error
+	}{
+		{
+			name:            "create load balancer",
+			serviceName:     "lb-svc-1",
+			serviceHostname: "lb-svc-1.example.com",
+			serviceIP:       "10.0.0.10",
+			servicePort:     443,
+			serialNumber:    "SN12345",
+			lbName:          "bigip-1",
+			httpResponse: `{
+				"result": {
+					"items": [
+						{
+							"className": "cmdb_ci_lb_service",
+							"operation": "INSERT",
+							"sysId": "100",
+							"identifierEntrySysId": "Unknown",
+							"errorCount": 0,
+							"warningCount": 0,
+							"inputIndices": [0]
+						},
+						{
+							"className": "cmdb_ci_lb_bigip",
+							"operation": "INSERT",
+							"sysId": "200",
+							"identifierEntrySysId": "Unknown",
+							"errorCount": 0,
+							"warningCount": 0,
+							"inputIndices": [1]
+						}
+					],
+					"hasError": false,
+					"hasWarning": false
+				}
+			}`,
+			expectedOp:    "INSERT",
+			expectedSysID: "100",
+		},
+		{
+			name:          "missing service name",
+			serviceName:   "",
+			serialNumber:  "SN12345",
+			lbName:        "bigip-1",
+			expectedError: errors.New("LB service name is required"),
+		},
+		{
+			name:          "missing serial number",
+			serviceName:   "lb-svc-1",
+			serialNumber:  "",
+			lbName:        "bigip-1",
+			expectedError: errors.New("LB serial number is required"),
+		},
+		{
+			name:          "missing LB name",
+			serviceName:   "lb-svc-1",
+			serialNumber:  "SN12345",
+			lbName:        "",
+			expectedError: errors.New("LB name is required"),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			requestMade := false
+			mockHttpClient := &MockHttpClient{
+				DoFunc: func(req *http.Request) (*http.Response, error) {
+					requestMade = true
+
+					if req.Method != http.MethodPost {
+						t.Errorf("expected POST request, got %s", req.Method)
+					}
+					if req.URL.String() != "http://example.com/identify" {
+						t.Errorf("expected URL http://example.com/identify, got %s", req.URL.String())
+					}
+					if req.Header.Get("Content-Type") != "application/json" {
+						t.Errorf("expected application/json content-type, got %s", req.Header.Get("Content-Type"))
+					}
+
+					body, _ := io.ReadAll(req.Body)
+					var payload IdentifyReconcilePayload
+					if err := json.Unmarshal(body, &payload); err != nil {
+						t.Errorf("failed to unmarshal request body: %v", err)
+					}
+
+					if len(payload.Items) != 2 {
+						t.Fatalf("expected 2 items in payload, got %d", len(payload.Items))
+					}
+
+					// First item: cmdb_ci_lb_service
+					svc := payload.Items[0]
+					if svc.ClassName != "cmdb_ci_lb_service" {
+						t.Errorf("wrong className: expected cmdb_ci_lb_service, got %s", svc.ClassName)
+					}
+					if svc.InternalID != "cmdb_ci_lb_service" {
+						t.Errorf("wrong internal_id: expected cmdb_ci_lb_service, got %s", svc.InternalID)
+					}
+					if svc.Values["name"] != tt.serviceName {
+						t.Errorf("wrong value 'name': expected %q, got %v", tt.serviceName, svc.Values["name"])
+					}
+					if svc.Values["host_name"] != tt.serviceHostname {
+						t.Errorf("wrong value 'host_name': expected %q, got %v", tt.serviceHostname, svc.Values["host_name"])
+					}
+					if svc.Values["ip_address"] != tt.serviceIP {
+						t.Errorf("wrong value 'ip_address': expected %q, got %v", tt.serviceIP, svc.Values["ip_address"])
+					}
+					port, ok := svc.Values["port"].(float64)
+					if !ok || int(port) != tt.servicePort {
+						t.Errorf("wrong value 'port': expected %d, got %v", tt.servicePort, svc.Values["port"])
+					}
+					if svc.Values["life_cycle_stage"] != "Operational" {
+						t.Errorf("wrong value 'life_cycle_stage': expected Operational, got %v", svc.Values["life_cycle_stage"])
+					}
+					if svc.Values["life_cycle_stage_status"] != "In Use" {
+						t.Errorf("wrong value 'life_cycle_stage_status': expected In Use, got %v", svc.Values["life_cycle_stage_status"])
+					}
+					checkSourceInfo(t, svc.SysObjectSourceInfo)
+
+					// Second item: cmdb_ci_lb_bigip
+					lb := payload.Items[1]
+					if lb.ClassName != "cmdb_ci_lb_bigip" {
+						t.Errorf("wrong className: expected cmdb_ci_lb_bigip, got %s", lb.ClassName)
+					}
+					if lb.InternalID != "cmdb_ci_lb_bigip" {
+						t.Errorf("wrong internal_id: expected cmdb_ci_lb_bigip, got %s", lb.InternalID)
+					}
+					if lb.Values["serial_number"] != tt.serialNumber {
+						t.Errorf("wrong value 'serial_number': expected %q, got %v", tt.serialNumber, lb.Values["serial_number"])
+					}
+					if lb.Values["name"] != tt.lbName {
+						t.Errorf("wrong value 'name': expected %q, got %v", tt.lbName, lb.Values["name"])
+					}
+					checkSourceInfo(t, lb.SysObjectSourceInfo)
+
+					// Lookup entry (cmdb_serial_number)
+					if len(lb.Lookup) != 1 {
+						t.Fatalf("expected 1 lookup entry, got %d", len(lb.Lookup))
+					}
+					lookup, ok := lb.Lookup[0].(map[string]any)
+					if !ok {
+						t.Fatalf("lookup entry has unexpected type %T", lb.Lookup[0])
+					}
+					if lookup["className"] != "cmdb_serial_number" {
+						t.Errorf("wrong lookup className: expected cmdb_serial_number, got %v", lookup["className"])
+					}
+					lookupValues, ok := lookup["values"].(map[string]any)
+					if !ok {
+						t.Fatalf("lookup values has unexpected type %T", lookup["values"])
+					}
+					if lookupValues["serial_number_type"] != "chassis" {
+						t.Errorf("wrong lookup serial_number_type: expected chassis, got %v", lookupValues["serial_number_type"])
+					}
+					if lookupValues["serial_number"] != tt.serialNumber {
+						t.Errorf("wrong lookup serial_number: expected %q, got %v", tt.serialNumber, lookupValues["serial_number"])
+					}
+
+					// Relations
+					if len(payload.Relations) != 1 {
+						t.Fatalf("expected 1 relation, got %d", len(payload.Relations))
+					}
+					rel := payload.Relations[0]
+					if rel.Type != "Runs on::Runs" {
+						t.Errorf("wrong relation type: expected 'Runs on::Runs', got %s", rel.Type)
+					}
+					if rel.ParentID != "cmdb_ci_lb_service" {
+						t.Errorf("wrong relation parent_id: expected cmdb_ci_lb_service, got %s", rel.ParentID)
+					}
+					if rel.ChildID != "cmdb_ci_lb_bigip" {
+						t.Errorf("wrong relation child_id: expected cmdb_ci_lb_bigip, got %s", rel.ChildID)
+					}
+
+					// Reference items
+					if len(payload.ReferenceItems) != 1 {
+						t.Fatalf("expected 1 reference item, got %d", len(payload.ReferenceItems))
+					}
+					ref := payload.ReferenceItems[0]
+					if ref.ReferenceField != "load_balancer" {
+						t.Errorf("wrong referenceField: expected load_balancer, got %s", ref.ReferenceField)
+					}
+					if ref.Referenced != "cmdb_ci_lb_bigip" {
+						t.Errorf("wrong referenced: expected cmdb_ci_lb_bigip, got %s", ref.Referenced)
+					}
+					if ref.ReferencedBy != "cmdb_ci_lb_service" {
+						t.Errorf("wrong referencedBy: expected cmdb_ci_lb_service, got %s", ref.ReferencedBy)
+					}
+					if ref.SysRelSourceInfo == nil || ref.SysRelSourceInfo.SourceName != "MCMP" {
+						t.Errorf("wrong sys_rel_source_info: expected MCMP, got %v", ref.SysRelSourceInfo)
+					}
+
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Body:       io.NopCloser(strings.NewReader(tt.httpResponse)),
+					}, nil
+				},
+			}
+
+			client := &Client{
+				httpClient:           mockHttpClient,
+				urlIdentifyReconcile: "http://example.com/identify",
+				DebugLogger:          logging.NewDebugLogger(nil),
+			}
+
+			ci, err := client.IdentifyReconcileLoadBalancer(
+				context.Background(),
+				tt.serviceName,
+				tt.serviceHostname,
+				tt.serviceIP,
+				tt.servicePort,
+				tt.serialNumber,
+				tt.lbName,
+			)
+
+			if tt.expectedError != nil {
+				if err == nil || !strings.Contains(err.Error(), tt.expectedError.Error()) {
+					t.Fatalf("expected error containing %q, got %v", tt.expectedError, err)
+				}
+				if requestMade {
+					t.Errorf("expected no HTTP request for validation error")
+				}
+				return
+			}
+
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if ci.Operation != tt.expectedOp {
+				t.Errorf("expected operation %s, got %s", tt.expectedOp, ci.Operation)
+			}
+			if ci.SysId != tt.expectedSysID {
+				t.Errorf("expected sysId %s, got %s", tt.expectedSysID, ci.SysId)
+			}
+		})
+	}
+}
+
+func TestIdentifyReconcileKubernetesNamespace(t *testing.T) {
+	tests := []struct {
+		name          string
+		k8sUID        string
+		nsName        string
+		clusterK8sUID string
+		environment   CMDBEnvironment
+		httpResponse  string
+		expectedOp    string
+		expectedSysID string
+		expectedError error
+	}{
+		{
+			name:          "create kubernetes namespace",
+			k8sUID:        "ns-uid-1",
+			nsName:        "my-namespace",
+			clusterK8sUID: "cluster-uid-1",
+			environment:   CMDBEnvironmentProduction,
+			httpResponse: `{
+				"result": {
+					"items": [
+						{
+							"className": "cmdb_ci_kubernetes_namespace",
+							"operation": "INSERT",
+							"sysId": "300",
+							"identifierEntrySysId": "Unknown",
+							"errorCount": 0,
+							"warningCount": 0,
+							"inputIndices": [0]
+						},
+						{
+							"className": "cmdb_ci_kubernetes_cluster",
+							"operation": "NO_CHANGE",
+							"sysId": "400",
+							"identifierEntrySysId": "12345",
+							"errorCount": 0,
+							"warningCount": 0,
+							"inputIndices": [1]
+						}
+					],
+					"hasError": false,
+					"hasWarning": false
+				}
+			}`,
+			expectedOp:    "INSERT",
+			expectedSysID: "300",
+		},
+		{
+			name:          "missing environment",
+			k8sUID:        "ns-uid-1",
+			nsName:        "my-namespace",
+			clusterK8sUID: "cluster-uid-1",
+			environment:   "",
+			expectedError: errors.New("environment is required"),
+		},
+		{
+			name:          "invalid environment",
+			k8sUID:        "ns-uid-1",
+			nsName:        "my-namespace",
+			clusterK8sUID: "cluster-uid-1",
+			environment:   CMDBEnvironment("Staging"),
+			expectedError: errors.New("invalid environment"),
+		},
+		{
+			name:          "missing namespace UID",
+			k8sUID:        "",
+			nsName:        "my-namespace",
+			clusterK8sUID: "cluster-uid-1",
+			expectedError: errors.New("kubernetes namespace UID is required"),
+		},
+		{
+			name:          "missing namespace name",
+			k8sUID:        "ns-uid-1",
+			nsName:        "",
+			clusterK8sUID: "cluster-uid-1",
+			expectedError: errors.New("kubernetes namespace name is required"),
+		},
+		{
+			name:          "missing cluster UID",
+			k8sUID:        "ns-uid-1",
+			nsName:        "my-namespace",
+			clusterK8sUID: "",
+			expectedError: errors.New("kubernetes cluster UID is required"),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			requestMade := false
+			mockHttpClient := &MockHttpClient{
+				DoFunc: func(req *http.Request) (*http.Response, error) {
+					requestMade = true
+
+					if req.Method != http.MethodPost {
+						t.Errorf("expected POST request, got %s", req.Method)
+					}
+					if req.URL.String() != "http://example.com/identify" {
+						t.Errorf("expected URL http://example.com/identify, got %s", req.URL.String())
+					}
+
+					body, _ := io.ReadAll(req.Body)
+					var payload IdentifyReconcilePayload
+					if err := json.Unmarshal(body, &payload); err != nil {
+						t.Errorf("failed to unmarshal request body: %v", err)
+					}
+
+					if len(payload.Items) != 2 {
+						t.Fatalf("expected 2 items in payload, got %d", len(payload.Items))
+					}
+
+					// First item: cmdb_ci_kubernetes_namespace
+					ns := payload.Items[0]
+					if ns.ClassName != "cmdb_ci_kubernetes_namespace" {
+						t.Errorf("wrong className: expected cmdb_ci_kubernetes_namespace, got %s", ns.ClassName)
+					}
+					if ns.InternalID != "namespace_node" {
+						t.Errorf("wrong internal_id: expected namespace_node, got %s", ns.InternalID)
+					}
+					expectedNamespaceK8sUID := tt.k8sUID + " - " + tt.nsName
+					if ns.Values["k8s_uid"] != expectedNamespaceK8sUID {
+						t.Errorf("wrong value 'k8s_uid': expected %q, got %v", expectedNamespaceK8sUID, ns.Values["k8s_uid"])
+					}
+					if ns.Values["name"] != tt.nsName {
+						t.Errorf("wrong value 'name': expected %q, got %v", tt.nsName, ns.Values["name"])
+					}
+					if ns.Values["environment"] != tt.environment.String() {
+						t.Errorf("wrong value 'environment': expected %q, got %v", tt.environment, ns.Values["environment"])
+					}
+					if ns.Values["life_cycle_stage"] != "Operational" {
+						t.Errorf("wrong value 'life_cycle_stage': expected Operational, got %v", ns.Values["life_cycle_stage"])
+					}
+					if ns.Values["life_cycle_stage_status"] != "In Use" {
+						t.Errorf("wrong value 'life_cycle_stage_status': expected In Use, got %v", ns.Values["life_cycle_stage_status"])
+					}
+					checkSourceInfo(t, ns.SysObjectSourceInfo)
+
+					// Second item: cmdb_ci_kubernetes_cluster
+					cluster := payload.Items[1]
+					if cluster.ClassName != "cmdb_ci_kubernetes_cluster" {
+						t.Errorf("wrong className: expected cmdb_ci_kubernetes_cluster, got %s", cluster.ClassName)
+					}
+					if cluster.InternalID != "cluster_node" {
+						t.Errorf("wrong internal_id: expected cluster_node, got %s", cluster.InternalID)
+					}
+					if cluster.Values["k8s_uid"] != tt.clusterK8sUID {
+						t.Errorf("wrong value 'k8s_uid': expected %q, got %v", tt.clusterK8sUID, cluster.Values["k8s_uid"])
+					}
+					checkSourceInfo(t, cluster.SysObjectSourceInfo)
+
+					// Relations
+					if len(payload.Relations) != 1 {
+						t.Fatalf("expected 1 relation, got %d", len(payload.Relations))
+					}
+					rel := payload.Relations[0]
+					if rel.Type != "Contains::Contained by" {
+						t.Errorf("wrong relation type: expected 'Contains::Contained by', got %s", rel.Type)
+					}
+					if rel.ParentID != "cluster_node" {
+						t.Errorf("wrong relation parent_id: expected cluster_node, got %s", rel.ParentID)
+					}
+					if rel.ChildID != "namespace_node" {
+						t.Errorf("wrong relation child_id: expected namespace_node, got %s", rel.ChildID)
+					}
+
+					// Reference items
+					if len(payload.ReferenceItems) != 1 {
+						t.Fatalf("expected 1 reference item, got %d", len(payload.ReferenceItems))
+					}
+					ref := payload.ReferenceItems[0]
+					if ref.ReferenceField != "cluster" {
+						t.Errorf("wrong referenceField: expected cluster, got %s", ref.ReferenceField)
+					}
+					if ref.Referenced != "cluster_node" {
+						t.Errorf("wrong referenced: expected cluster_node, got %s", ref.Referenced)
+					}
+					if ref.ReferencedBy != "namespace_node" {
+						t.Errorf("wrong referencedBy: expected namespace_node, got %s", ref.ReferencedBy)
+					}
+					if ref.SysRelSourceInfo == nil || ref.SysRelSourceInfo.SourceName != "MCMP" {
+						t.Errorf("wrong sys_rel_source_info: expected MCMP, got %v", ref.SysRelSourceInfo)
+					}
+
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Body:       io.NopCloser(strings.NewReader(tt.httpResponse)),
+					}, nil
+				},
+			}
+
+			client := &Client{
+				httpClient:           mockHttpClient,
+				urlIdentifyReconcile: "http://example.com/identify",
+				DebugLogger:          logging.NewDebugLogger(nil),
+			}
+
+			ci, err := client.IdentifyReconcileKubernetesNamespace(
+				context.Background(),
+				tt.k8sUID,
+				tt.nsName,
+				tt.clusterK8sUID,
+				tt.environment,
+			)
+
+			if tt.expectedError != nil {
+				if err == nil || !strings.Contains(err.Error(), tt.expectedError.Error()) {
+					t.Fatalf("expected error containing %q, got %v", tt.expectedError, err)
+				}
+				if requestMade {
+					t.Errorf("expected no HTTP request for validation error")
+				}
+				return
+			}
+
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if ci.Operation != tt.expectedOp {
+				t.Errorf("expected operation %s, got %s", tt.expectedOp, ci.Operation)
+			}
+			if ci.SysId != tt.expectedSysID {
+				t.Errorf("expected sysId %s, got %s", tt.expectedSysID, ci.SysId)
+			}
+		})
+	}
+}
+
+func TestIdentifyReconcileResponseFindByClassName(t *testing.T) {
+	resp := &IdentifyReconcileResponse{}
+	resp.Result.Items = []IdentifyReconcileResultItem{
+		{ClassName: "cmdb_ci_lb_bigip", Operation: "UPDATE", SysId: "bigip-1"},
+		{ClassName: "cmdb_ci_lb_service", Operation: "INSERT", SysId: "svc-1", ErrorCount: 2},
+	}
+
+	ci, ok := resp.findByClassName("cmdb_ci_lb_service")
+	if !ok {
+		t.Fatal("expected to find cmdb_ci_lb_service")
+	}
+	if ci.SysId != "svc-1" || ci.Operation != "INSERT" || ci.ErrorCount != 2 {
+		t.Errorf("unexpected ci result: %+v", ci)
+	}
+
+	if _, ok := resp.findByClassName("cmdb_ci_unknown"); ok {
+		t.Error("expected no item for unknown class name")
+	}
+
+	var nilResp *IdentifyReconcileResponse
+	if _, ok := nilResp.findByClassName("cmdb_ci_lb_service"); ok {
+		t.Error("expected no item for nil response")
+	}
+}
+
+// TestIdentifyReconcileCI covers the error paths of the identifyReconcileCI helper:
+// a response with hasError=true and a response without a matching result item.
+func TestIdentifyReconcileCI(t *testing.T) {
+	tests := []struct {
+		name          string
+		className     string
+		httpResponse  string
+		expectedError string
+	}{
+		{
+			name:      "hasError true",
+			className: IdentifyReconcileLbServiceClass,
+			httpResponse: `{
+				"result": {
+					"items": [],
+					"hasError": true,
+					"hasWarning": false
+				}
+			}`,
+			expectedError: "identify reconcile operation reported an error",
+		},
+		{
+			name:      "no matching item",
+			className: IdentifyReconcileLbServiceClass,
+			httpResponse: `{
+				"result": {
+					"items": [
+						{
+							"className": "cmdb_ci_lb_bigip",
+							"operation": "UPDATE",
+							"sysId": "bigip-1",
+							"identifierEntrySysId": "Unknown",
+							"errorCount": 0,
+							"warningCount": 0,
+							"inputIndices": [1]
+						}
+					],
+					"hasError": false,
+					"hasWarning": false
+				}
+			}`,
+			expectedError: "identify reconcile result does not contain an item of class",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mockHttpClient := &MockHttpClient{
+				DoFunc: func(req *http.Request) (*http.Response, error) {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Body:       io.NopCloser(strings.NewReader(tt.httpResponse)),
+					}, nil
+				},
+			}
+
+			client := &Client{
+				httpClient:           mockHttpClient,
+				urlIdentifyReconcile: "http://example.com/identify",
+				DebugLogger:          logging.NewDebugLogger(nil),
+			}
+
+			payload := IdentifyReconcilePayload{
+				Items: []IdentifyReconcileItem{
+					{ClassName: tt.className},
+				},
+			}
+
+			_, err := client.identifyReconcileCI(context.Background(), payload, tt.className)
+			if err == nil {
+				t.Fatalf("expected error containing %q, got nil", tt.expectedError)
+			}
+			if !strings.Contains(err.Error(), tt.expectedError) {
+				t.Errorf("expected error containing %q, got %q", tt.expectedError, err.Error())
+			}
+		})
+	}
 }

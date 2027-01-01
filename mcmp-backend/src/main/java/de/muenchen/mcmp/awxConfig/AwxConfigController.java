@@ -24,21 +24,19 @@ public class AwxConfigController {
     @PreAuthorize("hasRole('ROLE_ADMIN')")
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    public void create(@Valid @RequestBody final AwxConfigDTO awxConfigDTO){
+    public void create(@Valid @RequestBody final AwxConfigDTO awxConfigDTO) {
         awxConfigService.createAwxConfigEntry(awxConfigDTO);
     }
 
     @PreAuthorize("hasRole('ROLE_ADMIN')")
     @PutMapping
-    public void update(@Valid @RequestBody final AwxConfigDTO awxConfigDTO)
-    {
+    public void update(@Valid @RequestBody final AwxConfigDTO awxConfigDTO) {
         awxConfigService.updateAwxConfigEntry(awxConfigDTO);
     }
 
     @PreAuthorize("hasRole('ROLE_ADMIN')")
     @DeleteMapping(path = "/{id}")
-    public void delete(@PathVariable("id") Long id)
-    {
+    public void delete(@PathVariable("id") Long id) {
         awxConfigService.deleteAwxConfigEntry(id);
     }
 }

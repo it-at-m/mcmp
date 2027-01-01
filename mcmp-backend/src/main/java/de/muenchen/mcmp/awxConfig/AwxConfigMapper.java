@@ -1,9 +1,6 @@
 package de.muenchen.mcmp.awxConfig;
 
-import org.mapstruct.IterableMapping;
-import org.mapstruct.Mapper;
-import org.mapstruct.Mapping;
-import org.mapstruct.Named;
+import org.mapstruct.*;
 
 import java.util.List;
 
@@ -24,8 +21,12 @@ public interface AwxConfigMapper {
     @Mapping(target = "apiPasswordEncrypted", ignore = true)
     AwxConfig toEntity(final AwxConfigDTO awxConfigDTO);
 
-    default String map(byte[] value) {
-        return value == null ? null : new String(value);
-    }
+    @BeanMapping(nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE)
+    @Mapping(target = "id", ignore = true)
+    @Mapping(target = "version", ignore = true)
+    @Mapping(target = "createdAt", ignore = true)
+    @Mapping(target = "updatedAt", ignore = true)
+    @Mapping(target = "apiPasswordEncrypted", ignore = true)
+    void updateEntity(final AwxConfigDTO awxConfigDTO, @MappingTarget final AwxConfig awxConfig);
 }
 

@@ -3,11 +3,7 @@ package de.muenchen.mcmp.awxConfig;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import de.muenchen.mcmp.action.AwxTemplateType;
 import de.muenchen.mcmp.common.AbstractEntity;
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.EnumType;
-import jakarta.persistence.Enumerated;
-import jakarta.persistence.Table;
+import jakarta.persistence.*;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
@@ -78,8 +74,11 @@ public class AwxConfig extends AbstractEntity {
     @ColumnTransformer(write = "?::awx_template_type")
     private AwxTemplateType selfTestTemplateType = AwxTemplateType.template;
 
-    @NotNull
     @ColumnDefault("false")
     @Column(name = "self_test_enabled", nullable = false)
     private boolean selfTestEnabled;
+
+    @Min(1)
+    @Column(name = "mcmp_awx_organization_id")
+    private Integer mcmpAwxOrganizationId;
 }
